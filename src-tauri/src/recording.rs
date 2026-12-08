@@ -8,8 +8,8 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUr
 
 use crate::macos_ext;
 use crate::platform::{
-    bytes_to_data_url, convert_video_to_gif, generate_id, generate_video_thumbnail,
-    media_url_for_filename, now_ms,
+    apply_low_memory_webview_flags, bytes_to_data_url, convert_video_to_gif, generate_id,
+    generate_video_thumbnail, media_url_for_filename, now_ms,
 };
 #[cfg(target_os = "macos")]
 use crate::platform::resolve_helper_path;
@@ -47,6 +47,19 @@ pub fn emit_recording_state(app: &AppHandle, rebuild_menu: bool) {
         .map(|r| r.live_state.clone());
 
     let _ = app.emit("record:state-changed", &snapshot);
+    if let Some(ref st) = snapshot {
+        let rgb = if st.status == "paused" {
+            (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) // Amber #F59E0B
+        } else {
+            (244.0 / 255.0, 63.0 / 255.0, 94.0 / 255.0) // Rose #F43F5E
+        };
+        let cd = if st.status == "countdown" {
+            st.countdown_remaining.filter(|&v| v > 0)
+        } else {
+            None
+        };
+        macos_ext::native_border_update(app, rgb, cd);
+    }
     if rebuild_menu {
         crate::tray::rebuild_tray_menu(app);
     } else {
@@ -73,26 +86,47 @@ fn spawn_border_and_hud(
     let bw = (right - left).max(24.0);
     let bh = (bottom - top).max(24.0);
 
-    if let Ok(border) = WebviewWindowBuilder::new(
+    // On macOS, render border + countdown via pure native CoreAnimation NSWindow (~0.2MB RAM,
+    // zero WKWebView, <1ms latency). On Windows/Linux, fall back to the tiny 1.7KB WebView chunk.
+    let initial_cd = if opts.countdown_sec > 0 {
+        Some(opts.countdown_sec)
+    } else {
+        None
+    };
+    let native_ok = macos_ext::native_border_show(
         app,
-        border_label,
-        WebviewUrl::App("index.html#/record-border".into()),
-    )
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .resizable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .position(bx, by)
-    .inner_size(bw, bh)
-    .build()
-    {
-        let _ = border.set_ignore_cursor_events(true);
-        macos_ext::set_recording_overlay_style(&border, 1, false);
-        let _ = border.set_position(LogicalPosition::new(bx, by));
-        let _ = border.set_size(LogicalSize::new(bw, bh));
+        bx,
+        by,
+        bw,
+        bh,
+        (244.0 / 255.0, 63.0 / 255.0, 94.0 / 255.0),
+        initial_cd,
+    );
+
+    if !native_ok {
+        let border_builder = apply_low_memory_webview_flags(
+            WebviewWindowBuilder::new(
+                app,
+                border_label,
+                WebviewUrl::App("index.html#/record-border".into()),
+            )
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .position(bx, by)
+            .inner_size(bw, bh),
+            true,
+        );
+        if let Ok(border) = border_builder.build() {
+            let _ = border.set_ignore_cursor_events(true);
+            macos_ext::set_recording_overlay_style(&border, 1, false);
+            let _ = border.set_position(LogicalPosition::new(bx, by));
+            let _ = border.set_size(LogicalSize::new(bw, bh));
+        }
     }
 
     let hud_w = 286.0;
@@ -109,22 +143,24 @@ fn spawn_border_and_hud(
         hud_y = db.y + db.height - hud_h - 24.0;
     }
 
-    if let Ok(hud) = WebviewWindowBuilder::new(
-        app,
-        hud_label,
-        WebviewUrl::App("index.html#/record-hud".into()),
-    )
-    .decorations(false)
-    .transparent(true)
-    .shadow(true)
-    .resizable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .position(hud_x, hud_y)
-    .inner_size(hud_w, hud_h)
-    .build()
-    {
+    let hud_builder = apply_low_memory_webview_flags(
+        WebviewWindowBuilder::new(
+            app,
+            hud_label,
+            WebviewUrl::App("index.html#/record-hud".into()),
+        )
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .position(hud_x, hud_y)
+        .inner_size(hud_w, hud_h),
+        true,
+    );
+    if let Ok(hud) = hud_builder.build() {
         macos_ext::set_recording_overlay_style(&hud, 2, true);
         let _ = hud.set_position(LogicalPosition::new(hud_x, hud_y));
     }
@@ -635,6 +671,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
 
     emit_recording_state(app, true);
 
+    macos_ext::native_border_close(app);
     if let Some(w) = app.get_webview_window(&border_label) {
         let _ = w.hide();
     }
@@ -824,6 +861,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     if let Some(w) = app.get_webview_window(&hud_label) {
         let _ = w.destroy();
     }
+    crate::platform::schedule_memory_trim();
     Some(result)
 }
 
@@ -864,8 +902,10 @@ pub fn cancel_recording(app: &AppHandle) {
         }
     }
 
+    macos_ext::native_border_close(app);
     destroy_stale_recording_windows(app, None, None);
     emit_recording_state(app, true);
+    crate::platform::schedule_memory_trim();
 }
 
 pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
@@ -887,13 +927,16 @@ pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
     let resolved = crate::windows_mgr::resolve_theme(app);
     let bg = crate::windows_mgr::theme_window_bg(&resolved);
     let url = format!("index.html#/record-preview?id={}", result.id);
-    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-        .title("SnapAura 录屏预览")
-        .inner_size(540.0, 430.0)
-        .min_inner_size(420.0, 340.0)
-        .background_color(bg)
-        .always_on_top(true)
-        .center();
+    let mut builder = apply_low_memory_webview_flags(
+        WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+            .title("SnapAura 录屏预览")
+            .inner_size(540.0, 430.0)
+            .min_inner_size(420.0, 340.0)
+            .background_color(bg)
+            .always_on_top(true)
+            .center(),
+        true,
+    );
 
     #[cfg(target_os = "macos")]
     {
@@ -914,6 +957,7 @@ pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
                     .unwrap()
                     .recording_previews
                     .remove(&id_c);
+                crate::platform::schedule_memory_trim();
             }
         });
     }

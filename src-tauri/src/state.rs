@@ -22,6 +22,7 @@ pub struct ManagedPin {
     pub base_width: u32,
     pub base_height: u32,
     pub thumbnail_data_url: Option<String>,
+    pub image_file_path: Option<PathBuf>,
 }
 
 pub struct ActiveRecording {
@@ -45,6 +46,7 @@ pub struct AppStateInner {
     pub history: Vec<HistoryItem>,
     pub capture_sessions: HashMap<String, CaptureSessionPayload>,
     pub capture_files: HashMap<String, PathBuf>,
+    pub pin_files: HashMap<String, PathBuf>,
     pub capture_labels: Vec<String>,
     pub capture_primary_label: Option<String>,
     pub pins: HashMap<String, ManagedPin>,
@@ -122,6 +124,7 @@ impl AppStateInner {
             history,
             capture_sessions: HashMap::new(),
             capture_files: HashMap::new(),
+            pin_files: HashMap::new(),
             capture_labels: Vec::new(),
             capture_primary_label: None,
             pins: HashMap::new(),

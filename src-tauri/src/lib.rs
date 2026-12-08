@@ -110,6 +110,7 @@ fn serve_media_request(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, all.len().to_string())
         .body(all)
@@ -118,6 +119,17 @@ fn serve_media_request(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Use a lean 2-worker Tokio runtime instead of 1 worker per CPU core (10-16 threads).
+    // Cuts idle thread count and per-thread malloc magazine fragmentation dramatically.
+    let _lean_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .thread_stack_size(512 * 1024)
+        .enable_all()
+        .build()
+        .expect("failed to build lean tokio runtime");
+    tauri::async_runtime::set(_lean_rt.handle().clone());
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             windows_mgr::open_dashboard(app);
@@ -133,21 +145,24 @@ pub fn run() {
             let raw_path = request.uri().path();
             let host = request.uri().host().unwrap_or("");
             let is_capture = host == "capture" || raw_path.starts_with("/capture/");
+            let is_pin = host == "pins" || raw_path.starts_with("/pins/");
             let filename = Path::new(raw_path)
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("");
-            let (history_dir, cap_path) = {
+            let (history_dir, direct_path) = {
                 let g = ctx.app_handle().state::<SharedState>();
                 let lock = g.lock().unwrap();
-                let cp = if is_capture {
+                let dp = if is_capture {
                     lock.capture_files.get(filename).cloned()
+                } else if is_pin {
+                    lock.pin_files.get(filename).cloned()
                 } else {
                     None
                 };
-                (lock.history_dir.clone(), cp)
+                (lock.history_dir.clone(), dp)
             };
-            serve_media_request(&history_dir, cap_path.as_deref(), &request)
+            serve_media_request(&history_dir, direct_path.as_deref(), &request)
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -172,6 +187,7 @@ pub fn run() {
                 if initial_settings.hide_dock_when_closed {
                     macos_ext::set_dock_visible(&handle, false);
                 }
+                platform::schedule_memory_trim();
             } else {
                 windows_mgr::open_dashboard(&handle);
             }

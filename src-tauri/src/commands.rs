@@ -7,8 +7,9 @@ use crate::macos_ext;
 use crate::platform::{
     bytes_to_data_url, check_permission, convert_video_to_gif, copy_file_to_clipboard,
     copy_image_bytes_to_clipboard, copy_text_to_clipboard, data_url_to_bytes,
-    make_thumbnail_data_url, now_ms, open_external_url, open_privacy_settings, play_shutter_sound,
-    recognize_text, resolve_helper_path, reveal_in_folder,
+    make_thumbnail_data_url, now_ms, open_external_url, open_privacy_settings,
+    pin_url_for_filename, play_shutter_sound, recognize_text, resolve_helper_path,
+    reveal_in_folder,
 };
 use crate::state::{emit_history_updated, emit_pins_updated, SharedState};
 use crate::types::{
@@ -181,8 +182,25 @@ pub fn capture_complete_pin(
 }
 
 #[tauri::command]
-pub async fn capture_run_ocr(app: AppHandle, image_data_url: String) -> Result<OcrResult, String> {
-    let bytes = data_url_to_bytes(&image_data_url)?;
+pub async fn capture_run_ocr(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    image_data_url: String,
+) -> Result<OcrResult, String> {
+    let bytes = if image_data_url.starts_with("snapaura-media://pins/")
+        || image_data_url.starts_with("http://snapaura-media.localhost/pins/")
+    {
+        let clean = image_data_url.split('?').next().unwrap_or(&image_data_url);
+        let fname = std::path::Path::new(clean)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let path_opt = state.lock().unwrap().pin_files.get(fname).cloned();
+        let path = path_opt.ok_or_else(|| "贴图文件已失效".to_string())?;
+        fs::read(&path).map_err(|e| format!("读取贴图失败: {e}"))?
+    } else {
+        data_url_to_bytes(&image_data_url)?
+    };
     tauri::async_runtime::spawn_blocking(move || recognize_text(&app, &bytes))
         .await
         .map_err(|e| e.to_string())?
@@ -472,14 +490,31 @@ pub fn pin_update_image(
     id: String,
     image_data_url: String,
 ) -> Option<PinPayload> {
-    let thumb = data_url_to_bytes(&image_data_url)
-        .ok()
-        .map(|b| make_thumbnail_data_url(&b, 180).0);
+    let raw_bytes = data_url_to_bytes(&image_data_url).ok();
+    let thumb = raw_bytes
+        .as_ref()
+        .map(|b| make_thumbnail_data_url(b, 180).0);
 
     let updated = {
         let mut g = state.lock().unwrap();
+        let existing_path = g.pins.get(&id).and_then(|p| p.image_file_path.clone());
+        let next_url = if let Some(ref bytes) = raw_bytes {
+            let filename = format!("snapaura-pin-{id}.png");
+            let file_path = existing_path.unwrap_or_else(|| std::env::temp_dir().join(&filename));
+            if fs::write(&file_path, bytes).is_ok() {
+                g.pin_files.insert(filename.clone(), file_path.clone());
+                if let Some(pin) = g.pins.get_mut(&id) {
+                    pin.image_file_path = Some(file_path);
+                }
+                format!("{}?v={}", pin_url_for_filename(&filename), now_ms())
+            } else {
+                image_data_url
+            }
+        } else {
+            image_data_url
+        };
         if let Some(pin) = g.pins.get_mut(&id) {
-            pin.payload.image_data_url = Some(image_data_url);
+            pin.payload.image_data_url = Some(next_url);
             if thumb.is_some() {
                 pin.thumbnail_data_url = thumb;
             }
@@ -500,15 +535,21 @@ pub fn pin_update_image(
 
 #[tauri::command]
 pub fn pin_copy_image(app: AppHandle, state: State<SharedState>, id: String) -> bool {
-    let (img_opt, sf, retina) = {
+    let (file_opt, img_opt, sf, retina) = {
         let g = state.lock().unwrap();
         let p = g.pins.get(&id);
         (
+            p.and_then(|x| x.image_file_path.clone()),
             p.and_then(|x| x.payload.image_data_url.clone()),
             p.map(|x| x.payload.scale_factor).unwrap_or(1.0),
             g.settings.retina_export,
         )
     };
+    if let Some(path) = file_opt {
+        if let Ok(bytes) = fs::read(&path) {
+            return copy_image_bytes_to_clipboard(&app, &bytes, sf, retina).is_ok();
+        }
+    }
     if let Some(url) = img_opt {
         if let Ok(bytes) = data_url_to_bytes(&url) {
             return copy_image_bytes_to_clipboard(&app, &bytes, sf, retina).is_ok();

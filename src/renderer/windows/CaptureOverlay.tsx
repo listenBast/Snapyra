@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -33,7 +33,10 @@ import {
   saveToolStyle,
   type ToolStyleState,
 } from '../components/AnnotationToolbar';
-import { OcrModal } from '../components/OcrModal';
+
+const OcrModal = lazy(() =>
+  import('../components/OcrModal').then((m) => ({ default: m.OcrModal }))
+);
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -57,7 +60,7 @@ export const CaptureOverlay: React.FC = () => {
 
   const [session, setSession] = useState<CaptureSessionPayload | null>(null);
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
-  const pixelCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRevealedRef = useRef(false);
@@ -124,14 +127,6 @@ export const CaptureOverlay: React.FC = () => {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         setImageEl(img);
-        const pCanvas = document.createElement('canvas');
-        pCanvas.width = img.naturalWidth;
-        pCanvas.height = img.naturalHeight;
-        const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
-        if (pCtx) {
-          pCtx.drawImage(img, 0, 0);
-        }
-        pixelCanvasRef.current = pCanvas;
       };
       img.onerror = () => {
         if (!overlayRevealedRef.current) {
@@ -141,6 +136,9 @@ export const CaptureOverlay: React.FC = () => {
       };
       img.src = payload.imageDataUrl;
     });
+    return () => {
+      sampleCanvasRef.current = null;
+    };
   }, [sessionId, displayId]);
 
   const viewW = session?.displayBounds.width ?? window.innerWidth;
@@ -200,17 +198,27 @@ export const CaptureOverlay: React.FC = () => {
     }
   }, [imageEl, session, viewW, viewH, selection, hoveredWindow, overlayMode]);
 
-  // Update pixel magnifier loupe & sampled pixel color
+  // Update pixel magnifier loupe & sampled pixel color using a 1x1 scratch canvas
+  // (avoids allocating a duplicate 33-60MB full-resolution 4K/5K offscreen canvas!)
   useEffect(() => {
-    const pCanvas = pixelCanvasRef.current;
     const loupe = loupeCanvasRef.current;
-    if (!pCanvas || !imageEl || cursor.x < 0 || cursor.y < 0) return;
+    if (!imageEl || cursor.x < 0 || cursor.y < 0) return;
 
-    const px = Math.max(0, Math.min(pCanvas.width - 1, Math.floor(cursor.x * scaleX)));
-    const py = Math.max(0, Math.min(pCanvas.height - 1, Math.floor(cursor.y * scaleY)));
-    const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
-    if (pCtx) {
-      const data = pCtx.getImageData(px, py, 1, 1).data;
+    const px = Math.max(0, Math.min(imageEl.naturalWidth - 1, Math.floor(cursor.x * scaleX)));
+    const py = Math.max(0, Math.min(imageEl.naturalHeight - 1, Math.floor(cursor.y * scaleY)));
+
+    let sCanvas = sampleCanvasRef.current;
+    if (!sCanvas) {
+      sCanvas = document.createElement('canvas');
+      sCanvas.width = 1;
+      sCanvas.height = 1;
+      sampleCanvasRef.current = sCanvas;
+    }
+    const sCtx = sCanvas.getContext('2d', { willReadFrequently: true });
+    if (sCtx) {
+      sCtx.clearRect(0, 0, 1, 1);
+      sCtx.drawImage(imageEl, px, py, 1, 1, 0, 0, 1, 1);
+      const data = sCtx.getImageData(0, 0, 1, 1).data;
       setCursorColor(formatColor(data[0], data[1], data[2]));
     }
 
@@ -225,7 +233,7 @@ export const CaptureOverlay: React.FC = () => {
         lCtx.fillRect(0, 0, loupe.width, loupe.height);
         lCtx.imageSmoothingEnabled = false;
         lCtx.drawImage(
-          pCanvas,
+          imageEl,
           px - half,
           py - half,
           grid,
@@ -1264,19 +1272,21 @@ export const CaptureOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Offline OCR Modal */}
+      {/* Offline OCR Modal (lazy-loaded on demand) */}
       {ocrOpen && (
-        <OcrModal
-          result={ocrResult}
-          loading={ocrLoading}
-          error={ocrError}
-          onClose={() => setOcrOpen(false)}
-          onCopy={(text) => {
-            void window.snapaura.copyText(text, false);
-            showToast('已复制识别文本到剪贴板');
-          }}
-          onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
-        />
+        <Suspense fallback={null}>
+          <OcrModal
+            result={ocrResult}
+            loading={ocrLoading}
+            error={ocrError}
+            onClose={() => setOcrOpen(false)}
+            onCopy={(text) => {
+              void window.snapaura.copyText(text, false);
+              showToast('已复制识别文本到剪贴板');
+            }}
+            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -13,9 +13,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::macos_ext;
 use crate::platform::{
-    capture_display_to_file, capture_url_for_filename, copy_image_bytes_to_clipboard,
-    copy_text_to_clipboard, data_url_to_bytes, detect_system_theme, generate_id, list_windows,
-    make_thumbnail_data_url, now_ms, parse_hex_or_rgb_color, read_clipboard,
+    apply_low_memory_webview_flags, capture_display_to_file, capture_url_for_filename,
+    copy_image_bytes_to_clipboard, copy_text_to_clipboard, data_url_to_bytes, detect_system_theme,
+    generate_id, list_windows, make_thumbnail_data_url, now_ms, parse_hex_or_rgb_color,
+    pin_url_for_filename, read_clipboard, schedule_memory_trim,
 };
 use crate::state::{emit_pins_updated, ManagedPin, SharedState};
 use crate::types::{
@@ -113,17 +114,20 @@ pub fn open_dashboard(app: &AppHandle) {
         _ => None,
     };
 
-    let mut builder = WebviewWindowBuilder::new(
-        app,
-        DASHBOARD_LABEL,
-        WebviewUrl::App("index.html#/dashboard".into()),
-    )
-    .title("SnapAura")
-    .inner_size(1080.0, 720.0)
-    .min_inner_size(860.0, 560.0)
-    .background_color(bg)
-    .theme(win_theme)
-    .center();
+    let mut builder = apply_low_memory_webview_flags(
+        WebviewWindowBuilder::new(
+            app,
+            DASHBOARD_LABEL,
+            WebviewUrl::App("index.html#/dashboard".into()),
+        )
+        .title("SnapAura")
+        .inner_size(1080.0, 720.0)
+        .min_inner_size(860.0, 560.0)
+        .background_color(bg)
+        .theme(win_theme)
+        .center(),
+        false,
+    );
 
     #[cfg(target_os = "macos")]
     {
@@ -153,6 +157,7 @@ pub fn open_dashboard(app: &AppHandle) {
             }
             tauri::WindowEvent::Destroyed => {
                 sync_dock_visibility(&app_c);
+                schedule_memory_trim();
             }
             _ => {}
         });
@@ -194,6 +199,14 @@ pub fn finish_destroy_captures(app: &AppHandle, labels: Vec<String>, old_files: 
     for p in old_files {
         let _ = fs::remove_file(p);
     }
+    // If Dashboard was auto-hidden before capture, destroy its idle WebView so
+    // hidden WKWebView / WebView2 RAM (~100-140MB) is released immediately.
+    if let Some(dash) = app.get_webview_window(DASHBOARD_LABEL) {
+        if !dash.is_visible().unwrap_or(true) {
+            let _ = dash.destroy();
+        }
+    }
+    schedule_memory_trim();
 }
 
 pub fn close_all_captures(app: &AppHandle) {
@@ -349,19 +362,21 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         }
 
         let url = format!("index.html#/capture?sessionId={session_id}&displayId={display_id}");
-        if let Ok(win) = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-            .decorations(false)
-            .transparent(true)
-            .visible(false)
-            .resizable(false)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .position(bounds.x, bounds.y)
-            .inner_size(bounds.width, bounds.height)
-            .focused(is_primary)
-            .build()
-        {
+        let cap_builder = apply_low_memory_webview_flags(
+            WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+                .decorations(false)
+                .transparent(true)
+                .visible(false)
+                .resizable(false)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .position(bounds.x, bounds.y)
+                .inner_size(bounds.width, bounds.height)
+                .focused(is_primary),
+            false,
+        );
+        if let Ok(win) = cap_builder.build() {
             macos_ext::set_overlay_window_style(&win);
             let _ = win.set_position(LogicalPosition::new(bounds.x, bounds.y));
             let _ = win.set_size(LogicalSize::new(bounds.width, bounds.height));
@@ -436,16 +451,36 @@ pub fn create_image_pin(
     let x = x_opt.unwrap_or_else(|| work_x + (work_w - win_w) / 2.0);
     let y = y_opt.unwrap_or_else(|| work_y + (work_h - win_h) / 2.0);
 
-    let thumb = data_url_to_bytes(&image_data_url)
-        .ok()
-        .map(|b| make_thumbnail_data_url(&b, 180).0);
-
     let id = generate_id("pin");
+    let raw_bytes = data_url_to_bytes(&image_data_url).ok();
+    let thumb = raw_bytes
+        .as_ref()
+        .map(|b| make_thumbnail_data_url(b, 180).0);
+
+    // Store pinned PNG in a temp file served via snapaura-media://pins/<file> instead of
+    // keeping multi-MB Base64 strings duplicated in Rust RAM + every pin:state-changed IPC.
+    let (stream_url, image_file_path) = if let Some(ref bytes) = raw_bytes {
+        let filename = format!("snapaura-pin-{id}.png");
+        let tmp_path = std::env::temp_dir().join(&filename);
+        if fs::write(&tmp_path, bytes).is_ok() {
+            state
+                .lock()
+                .unwrap()
+                .pin_files
+                .insert(filename.clone(), tmp_path.clone());
+            (pin_url_for_filename(&filename), Some(tmp_path))
+        } else {
+            (image_data_url, None)
+        }
+    } else {
+        (image_data_url, None)
+    };
+
     let payload = PinPayload {
         id: id.clone(),
         kind: "image".into(),
         group: PIN_GROUPS[0].into(),
-        image_data_url: Some(image_data_url),
+        image_data_url: Some(stream_url),
         text_content: None,
         color_value: None,
         width: logical_w,
@@ -463,7 +498,7 @@ pub fn create_image_pin(
         source_app,
     };
 
-    spawn_pin_window(app, payload, x, y, win_w, win_h, thumb);
+    spawn_pin_window(app, payload, x, y, win_w, win_h, thumb, image_file_path);
     id
 }
 
@@ -500,7 +535,7 @@ pub fn create_text_pin(app: &AppHandle, text: String) -> String {
         source_app: None,
     };
 
-    spawn_pin_window(app, payload, x, y, win_w, win_h, None);
+    spawn_pin_window(app, payload, x, y, win_w, win_h, None, None);
     id
 }
 
@@ -535,7 +570,7 @@ pub fn create_color_pin(app: &AppHandle, color_hex: String) -> String {
         source_app: None,
     };
 
-    spawn_pin_window(app, payload, x, y, win_w, win_h, None);
+    spawn_pin_window(app, payload, x, y, win_w, win_h, None, None);
     id
 }
 
@@ -642,6 +677,7 @@ fn spawn_pin_window(
     w: f64,
     h: f64,
     thumb: Option<String>,
+    image_file_path: Option<PathBuf>,
 ) {
     let label = format!("pin-{}", payload.id);
     let pin_id = payload.id.clone();
@@ -661,23 +697,26 @@ fn spawn_pin_window(
                 visible: true,
                 saved_bounds_before_thumb: None,
                 thumbnail_data_url: thumb,
+                image_file_path,
             },
         );
     }
 
     let url = format!("index.html#/pin?id={pin_id}");
-    if let Ok(win) = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-        .decorations(false)
-        .transparent(true)
-        .shadow(show_shadow)
-        .resizable(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .position(x, y)
-        .inner_size(w, h)
-        .min_inner_size(56.0, 56.0)
-        .build()
-    {
+    let pin_builder = apply_low_memory_webview_flags(
+        WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+            .decorations(false)
+            .transparent(true)
+            .shadow(show_shadow)
+            .resizable(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .position(x, y)
+            .inner_size(w, h)
+            .min_inner_size(56.0, 56.0),
+        false,
+    );
+    if let Ok(win) = pin_builder.build() {
         macos_ext::set_floating_window_style(&win, 1, show_shadow);
         if opacity < 0.999 {
             macos_ext::set_window_opacity(&win, opacity);
@@ -688,8 +727,21 @@ fn spawn_pin_window(
         win.on_window_event(move |ev| {
             if let tauri::WindowEvent::Destroyed = ev {
                 let st = app_c.state::<SharedState>();
-                st.lock().unwrap().pins.remove(&id_c);
+                let removed_file = {
+                    let mut g = st.lock().unwrap();
+                    let removed = g.pins.remove(&id_c);
+                    if let Some(ref p) = removed.as_ref().and_then(|m| m.image_file_path.as_ref()) {
+                        if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+                            g.pin_files.remove(fname);
+                        }
+                    }
+                    removed.and_then(|m| m.image_file_path)
+                };
+                if let Some(path) = removed_file {
+                    let _ = fs::remove_file(path);
+                }
                 emit_pins_updated(&app_c, &st);
+                schedule_memory_trim();
             }
         });
     }

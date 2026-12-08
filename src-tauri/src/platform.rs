@@ -883,6 +883,77 @@ pub fn thumb_url_for_filename(filename: &str) -> String {
     }
 }
 
+pub fn pin_url_for_filename(filename: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://snapaura-media.localhost/pins/{filename}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("snapaura-media://pins/{filename}")
+    }
+}
+
+pub fn trim_process_memory() {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos_ext::trim_process_memory();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetProcessWorkingSetSize(
+                h_process: *mut std::ffi::c_void,
+                min_size: usize,
+                max_size: usize,
+            ) -> i32;
+        }
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub const WIN_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-sync --disk-cache-size=1 --media-cache-size=1 --renderer-process-limit=2";
+
+pub fn apply_low_memory_webview_flags<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+    ephemeral: bool,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    let mut b = builder;
+    if ephemeral {
+        b = b.incognito(true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        b = b.additional_browser_args(WIN_WEBVIEW_ARGS);
+    }
+    b
+}
+
+pub fn schedule_memory_trim() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static TRIM_PENDING: AtomicBool = AtomicBool::new(false);
+    if TRIM_PENDING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(|| {
+        // Pass 1: immediate reclaim right after window destruction
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        trim_process_memory();
+        // Pass 2: secondary reclaim after WebKit / WebView2 finishes async teardown
+        std::thread::sleep(std::time::Duration::from_millis(1800));
+        trim_process_memory();
+        TRIM_PENDING.store(false, Ordering::SeqCst);
+    });
+}
+
 pub fn parse_hex_or_rgb_color(input: &str) -> Option<String> {
     let s = input.trim();
     if let Some(rest) = s.strip_prefix('#') {

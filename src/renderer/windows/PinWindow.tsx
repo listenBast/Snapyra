@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -12,14 +12,19 @@ import {
 import { renderAnnotations } from '@shared/annotations';
 import { isLightColor, parseColorString } from '@shared/color';
 import type { Annotation, AnnotationTool, OcrResult, PinPayload } from '@shared/types';
-import { AnnotationCanvas } from '../components/AnnotationCanvas';
 import {
   AnnotationToolbar,
   loadSavedToolStyle,
   saveToolStyle,
   type ToolStyleState,
 } from '../components/AnnotationToolbar';
-import { OcrModal } from '../components/OcrModal';
+
+const AnnotationCanvas = lazy(() =>
+  import('../components/AnnotationCanvas').then((m) => ({ default: m.AnnotationCanvas }))
+);
+const OcrModal = lazy(() =>
+  import('../components/OcrModal').then((m) => ({ default: m.OcrModal }))
+);
 
 export const PinWindow: React.FC = () => {
   const pinId = useMemo(() => {
@@ -96,12 +101,24 @@ export const PinWindow: React.FC = () => {
     };
   }, [pinId]);
 
+  // Only decode a secondary Image() bitmap while inline annotation mode is active
+  // (cuts Pin WebView image memory in half during normal viewing)
   useEffect(() => {
-    if (!pin?.imageDataUrl) return;
+    if (!annotateMode || !pin?.imageDataUrl) {
+      setImageEl(null);
+      return;
+    }
+    let cancelled = false;
     const img = new Image();
-    img.onload = () => setImageEl(img);
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (!cancelled) setImageEl(img);
+    };
     img.src = pin.imageDataUrl;
-  }, [pin?.imageDataUrl]);
+    return () => {
+      cancelled = true;
+    };
+  }, [annotateMode, pin?.imageDataUrl]);
 
   useEffect(() => {
     const onResize = () => {
@@ -539,6 +556,7 @@ export const PinWindow: React.FC = () => {
       {pin.imageDataUrl && (
         <img
           src={pin.imageDataUrl}
+          crossOrigin="anonymous"
           alt="Pinned screenshot"
           draggable={false}
           style={{ transform: transformStyle }}
@@ -546,29 +564,31 @@ export const PinWindow: React.FC = () => {
         />
       )}
 
-      {/* Inline Annotation Canvas over pinned image */}
+      {/* Inline Annotation Canvas over pinned image (lazy-loaded only while editing) */}
       {annotateMode && imageEl && (
         <div className="absolute inset-0 z-20">
-          <AnnotationCanvas
-            width={boxSize.width}
-            height={boxSize.height}
-            sourceImage={imageEl}
-            sourceRect={{ x: 0, y: 0, width: imageEl.naturalWidth, height: imageEl.naturalHeight }}
-            annotations={annotations}
-            onChangeAnnotations={updateAnnotations}
-            activeTool={activeTool}
-            style={toolStyle}
-            onChangeStyle={(patch) =>
-              setToolStyle((prev) => {
-                const next = { ...prev, ...patch };
-                saveToolStyle(next);
-                return next;
-              })
-            }
-            selectedId={selectedAnnId}
-            onSelectId={setSelectedAnnId}
-            interactive={true}
-          />
+          <Suspense fallback={null}>
+            <AnnotationCanvas
+              width={boxSize.width}
+              height={boxSize.height}
+              sourceImage={imageEl}
+              sourceRect={{ x: 0, y: 0, width: imageEl.naturalWidth, height: imageEl.naturalHeight }}
+              annotations={annotations}
+              onChangeAnnotations={updateAnnotations}
+              activeTool={activeTool}
+              style={toolStyle}
+              onChangeStyle={(patch) =>
+                setToolStyle((prev) => {
+                  const next = { ...prev, ...patch };
+                  saveToolStyle(next);
+                  return next;
+                })
+              }
+              selectedId={selectedAnnId}
+              onSelectId={setSelectedAnnId}
+              interactive={true}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -707,17 +727,19 @@ export const PinWindow: React.FC = () => {
 
       {/* OCR Modal */}
       {ocrOpen && (
-        <OcrModal
-          result={ocrResult}
-          loading={ocrLoading}
-          error={ocrError}
-          onClose={() => setOcrOpen(false)}
-          onCopy={(text) => {
-            void window.snapaura.copyText(text, false);
-            flashHud('已复制识别文本');
-          }}
-          onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
-        />
+        <Suspense fallback={null}>
+          <OcrModal
+            result={ocrResult}
+            loading={ocrLoading}
+            error={ocrError}
+            onClose={() => setOcrOpen(false)}
+            onCopy={(text) => {
+              void window.snapaura.copyText(text, false);
+              flashHud('已复制识别文本');
+            }}
+            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+          />
+        </Suspense>
       )}
     </div>
   );

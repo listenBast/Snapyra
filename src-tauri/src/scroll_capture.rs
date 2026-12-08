@@ -8,7 +8,8 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUr
 
 use crate::macos_ext;
 use crate::platform::{
-    capture_region_to_file, copy_image_bytes_to_clipboard, generate_id, play_shutter_sound,
+    apply_low_memory_webview_flags, capture_region_to_file, copy_image_bytes_to_clipboard,
+    generate_id, play_shutter_sound,
 };
 use crate::state::{emit_history_updated, SharedState};
 use crate::types::{Rect, ScrollCaptureLiveState, StartScrollCaptureOptions};
@@ -224,26 +225,40 @@ fn spawn_scroll_overlays(
     let bw = (right - left).max(24.0);
     let bh = (bottom - top).max(24.0);
 
-    if let Ok(border) = WebviewWindowBuilder::new(
+    let native_ok = macos_ext::native_border_show(
         app,
-        border_label,
-        WebviewUrl::App("index.html#/record-border?mode=scroll".into()),
-    )
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .resizable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .position(bx, by)
-    .inner_size(bw, bh)
-    .build()
-    {
-        let _ = border.set_ignore_cursor_events(true);
-        macos_ext::set_recording_overlay_style(&border, 1, false);
-        let _ = border.set_position(LogicalPosition::new(bx, by));
-        let _ = border.set_size(LogicalSize::new(bw, bh));
+        bx,
+        by,
+        bw,
+        bh,
+        (14.0 / 255.0, 165.0 / 255.0, 233.0 / 255.0), // Sky #0EA5E9
+        None,
+    );
+
+    if !native_ok {
+        let border_builder = apply_low_memory_webview_flags(
+            WebviewWindowBuilder::new(
+                app,
+                border_label,
+                WebviewUrl::App("index.html#/record-border?mode=scroll".into()),
+            )
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .position(bx, by)
+            .inner_size(bw, bh),
+            true,
+        );
+        if let Ok(border) = border_builder.build() {
+            let _ = border.set_ignore_cursor_events(true);
+            macos_ext::set_recording_overlay_style(&border, 1, false);
+            let _ = border.set_position(LogicalPosition::new(bx, by));
+            let _ = border.set_size(LogicalSize::new(bw, bh));
+        }
     }
 
     let hud_w = 340.0;
@@ -260,22 +275,24 @@ fn spawn_scroll_overlays(
         hud_y = db.y + db.height - hud_h - 24.0;
     }
 
-    if let Ok(hud) = WebviewWindowBuilder::new(
-        app,
-        hud_label,
-        WebviewUrl::App("index.html#/scroll-hud".into()),
-    )
-    .decorations(false)
-    .transparent(true)
-    .shadow(true)
-    .resizable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .position(hud_x, hud_y)
-    .inner_size(hud_w, hud_h)
-    .build()
-    {
+    let hud_builder = apply_low_memory_webview_flags(
+        WebviewWindowBuilder::new(
+            app,
+            hud_label,
+            WebviewUrl::App("index.html#/scroll-hud".into()),
+        )
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .position(hud_x, hud_y)
+        .inner_size(hud_w, hud_h),
+        true,
+    );
+    if let Ok(hud) = hud_builder.build() {
         macos_ext::set_recording_overlay_style(&hud, 2, true);
         let _ = hud.set_position(LogicalPosition::new(hud_x, hud_y));
     }
@@ -439,6 +456,7 @@ pub fn finish_scroll_capture(app: &AppHandle, action: &str) -> Result<bool, Stri
     };
 
     sess.stop_flag.store(true, Ordering::Relaxed);
+    macos_ext::native_border_close(app);
     if let Some(w) = app.get_webview_window(&sess.border_label) {
         let _ = w.hide();
     }
@@ -497,6 +515,7 @@ pub fn finish_scroll_capture(app: &AppHandle, action: &str) -> Result<bool, Stri
         );
     }
     destroy_stale_scroll_windows(app, None, None);
+    crate::platform::schedule_memory_trim();
 
     Ok(true)
 }
@@ -510,8 +529,10 @@ pub fn cancel_scroll_capture(app: &AppHandle) {
     if let Some(sess) = taken {
         sess.stop_flag.store(true, Ordering::Relaxed);
     }
+    macos_ext::native_border_close(app);
     destroy_stale_scroll_windows(app, None, None);
     emit_scroll_state(app);
+    crate::platform::schedule_memory_trim();
 }
 
 #[cfg(test)]

@@ -1,11 +1,28 @@
-import React, { useEffect } from 'react';
-import { CaptureOverlay } from './windows/CaptureOverlay';
-import { DashboardWindow } from './windows/DashboardWindow';
-import { PinWindow } from './windows/PinWindow';
-import { RecordBorderWindow } from './windows/RecordBorderWindow';
-import { RecordHudWindow } from './windows/RecordHudWindow';
-import { RecordPreviewWindow } from './windows/RecordPreviewWindow';
-import { ScrollHudWindow } from './windows/ScrollHudWindow';
+import React, { Suspense, lazy, useEffect } from 'react';
+
+// Route-level code splitting: lightweight overlays (RecordBorder, RecordHud, ScrollHud, Pin)
+// only parse and hold their own tiny ~2-10KB JS chunk instead of the entire app bundle.
+const CaptureOverlay = lazy(() =>
+  import('./windows/CaptureOverlay').then((m) => ({ default: m.CaptureOverlay }))
+);
+const DashboardWindow = lazy(() =>
+  import('./windows/DashboardWindow').then((m) => ({ default: m.DashboardWindow }))
+);
+const PinWindow = lazy(() =>
+  import('./windows/PinWindow').then((m) => ({ default: m.PinWindow }))
+);
+const RecordBorderWindow = lazy(() =>
+  import('./windows/RecordBorderWindow').then((m) => ({ default: m.RecordBorderWindow }))
+);
+const RecordHudWindow = lazy(() =>
+  import('./windows/RecordHudWindow').then((m) => ({ default: m.RecordHudWindow }))
+);
+const RecordPreviewWindow = lazy(() =>
+  import('./windows/RecordPreviewWindow').then((m) => ({ default: m.RecordPreviewWindow }))
+);
+const ScrollHudWindow = lazy(() =>
+  import('./windows/ScrollHudWindow').then((m) => ({ default: m.ScrollHudWindow }))
+);
 
 function applyHtmlTheme(resolved: 'light' | 'dark'): void {
   const root = document.documentElement;
@@ -39,21 +56,25 @@ export const App: React.FC = () => {
     };
   }, [route]);
 
-  switch (route) {
-    case '/capture':
-      return <CaptureOverlay />;
-    case '/pin':
-      return <PinWindow />;
-    case '/record-border':
-      return <RecordBorderWindow />;
-    case '/record-hud':
-      return <RecordHudWindow />;
-    case '/record-preview':
-      return <RecordPreviewWindow />;
-    case '/scroll-hud':
-      return <ScrollHudWindow />;
-    case '/dashboard':
-    default:
-      return <DashboardWindow />;
-  }
+  const content = (() => {
+    switch (route) {
+      case '/capture':
+        return <CaptureOverlay />;
+      case '/pin':
+        return <PinWindow />;
+      case '/record-border':
+        return <RecordBorderWindow />;
+      case '/record-hud':
+        return <RecordHudWindow />;
+      case '/record-preview':
+        return <RecordPreviewWindow />;
+      case '/scroll-hud':
+        return <ScrollHudWindow />;
+      case '/dashboard':
+      default:
+        return <DashboardWindow />;
+    }
+  })();
+
+  return <Suspense fallback={null}>{content}</Suspense>;
 };

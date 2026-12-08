@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   ClipboardPaste,
@@ -43,7 +43,10 @@ import type {
   UpdateCheckResult,
 } from '@shared/types';
 import logoImg from '../assets/logo.png';
-import { OcrModal } from '../components/OcrModal';
+
+const OcrModal = lazy(() =>
+  import('../components/OcrModal').then((m) => ({ default: m.OcrModal }))
+);
 
 type TabKey = 'history' | 'pins' | 'settings';
 type SettingsSubTab = 'general' | 'shortcuts' | 'recording' | 'about';
@@ -117,6 +120,7 @@ export const DashboardWindow: React.FC = () => {
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(24);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -495,8 +499,19 @@ export const DashboardWindow: React.FC = () => {
               </div>
             </div>
 
-            {/* Gallery Grid */}
-            <div className="flex-1 overflow-y-auto pr-1">
+            {/* Gallery Grid (progressively paginated to minimize DOM & GPU image layer RAM) */}
+            <div
+              className="flex-1 overflow-y-auto pr-1"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (
+                  visibleHistoryCount < filteredHistory.length &&
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 280
+                ) {
+                  setVisibleHistoryCount((c) => Math.min(filteredHistory.length, c + 24));
+                }
+              }}
+            >
               {filteredHistory.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center py-16">
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500/15 to-indigo-500/15 border border-sky-500/20 dark:border-white/10 flex items-center justify-center mb-4">
@@ -520,8 +535,9 @@ export const DashboardWindow: React.FC = () => {
                   )}
                 </div>
               ) : (
+                <>
                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                  {filteredHistory.map((item) => {
+                  {filteredHistory.slice(0, visibleHistoryCount).map((item) => {
                     const isVideo = item.mediaType === 'video' || item.mediaType === 'gif';
                     const durText =
                       item.durationSec !== undefined
@@ -674,6 +690,18 @@ export const DashboardWindow: React.FC = () => {
                     );
                   })}
                 </div>
+                {visibleHistoryCount < filteredHistory.length && (
+                  <div className="py-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleHistoryCount((c) => Math.min(filteredHistory.length, c + 24))}
+                      className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs text-slate-600 dark:text-slate-300 cursor-pointer transition"
+                    >
+                      加载更多（剩余 {filteredHistory.length - visibleHistoryCount} 条）
+                    </button>
+                  </div>
+                )}
+                </>
               )}
             </div>
           </div>
@@ -1197,19 +1225,21 @@ export const DashboardWindow: React.FC = () => {
         )}
       </main>
 
-      {/* OCR Modal for History Items */}
+      {/* OCR Modal for History Items (lazy-loaded on demand) */}
       {ocrOpen && (
-        <OcrModal
-          result={ocrResult}
-          loading={ocrLoading}
-          error={ocrError}
-          onClose={() => setOcrOpen(false)}
-          onCopy={(text) => {
-            void window.snapaura.copyText(text, false);
-            showToast('已复制识别文本到剪贴板');
-          }}
-          onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
-        />
+        <Suspense fallback={null}>
+          <OcrModal
+            result={ocrResult}
+            loading={ocrLoading}
+            error={ocrError}
+            onClose={() => setOcrOpen(false)}
+            onCopy={(text) => {
+              void window.snapaura.copyText(text, false);
+              showToast('已复制识别文本到剪贴板');
+            }}
+            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+          />
+        </Suspense>
       )}
 
       {toast && (
