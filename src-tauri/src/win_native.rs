@@ -808,3 +808,83 @@ pub fn open_with_shell(target: &str) -> bool {
     };
     ret > 32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn win32_capture_rect_and_fast_png_works_without_subprocesses() {
+        let t0 = Instant::now();
+        let img = capture_rect_rgba(0, 0, 128, 96).expect("GDI BitBlt capture failed");
+        assert_eq!(img.width(), 128);
+        assert_eq!(img.height(), 96);
+
+        let tmp = std::env::temp_dir().join("snapyra_win32_test_cap.png");
+        capture_rect_to_png(0, 0, 128, 96, &tmp).expect("GDI fast PNG capture failed");
+        let meta = std::fs::metadata(&tmp).expect("PNG output missing");
+        assert!(meta.len() > 100);
+        let _ = std::fs::remove_file(&tmp);
+        assert!(
+            t0.elapsed().as_millis() < 1000,
+            "Win32 capture unexpectedly slow: {:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn win32_list_windows_is_fast_and_safe() {
+        let t0 = Instant::now();
+        let mons = [MonitorMetrics {
+            phys_x: 0,
+            phys_y: 0,
+            phys_w: 1920,
+            phys_h: 1080,
+            scale: 1.0,
+        }];
+        let _wins = list_windows(std::process::id(), &mons);
+        assert!(
+            t0.elapsed().as_millis() < 500,
+            "EnumWindows unexpectedly slow: {:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn win32_clipboard_text_and_image_roundtrip() {
+        let sample = "Snapyra Win32 剪贴板测试 123";
+        assert!(copy_text_to_clipboard(sample), "copy_text_to_clipboard failed");
+        let got_text = read_clipboard();
+        assert_eq!(got_text.kind, "text");
+        assert_eq!(got_text.text.as_deref(), Some(sample));
+
+        let mut png = Vec::new();
+        let raw = vec![0x22u8; 32 * 24 * 4];
+        let enc = PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Sub);
+        enc.write_image(&raw, 32, 24, ColorType::Rgba8.into())
+            .expect("encode test png");
+        copy_image_png_to_clipboard(&png).expect("copy_image_png_to_clipboard failed");
+        let got_img = read_clipboard();
+        assert_eq!(got_img.kind, "image");
+        assert_eq!(got_img.width, Some(32));
+        assert_eq!(got_img.height, Some(24));
+        assert!(got_img
+            .image_data_url
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn win32_theme_and_hidden_command_work() {
+        let _ = detect_system_light_theme();
+        let out = hidden_command("cmd.exe")
+            .args(["/C", "echo snapyra_ok"])
+            .output()
+            .expect("hidden_command failed");
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("snapyra_ok"));
+    }
+}

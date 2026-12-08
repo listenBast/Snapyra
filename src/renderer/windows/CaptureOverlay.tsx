@@ -60,6 +60,7 @@ export const CaptureOverlay: React.FC = () => {
 
   const [session, setSession] = useState<CaptureSessionPayload | null>(null);
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
+  const [imageFailed, setImageFailed] = useState(false);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRevealedRef = useRef(false);
@@ -128,6 +129,7 @@ export const CaptureOverlay: React.FC = () => {
         setImageEl(img);
       };
       img.onerror = () => {
+        setImageFailed(true);
         if (!overlayRevealedRef.current) {
           overlayRevealedRef.current = true;
           window.snapyra.notifyCaptureReady();
@@ -881,6 +883,23 @@ export const CaptureOverlay: React.FC = () => {
           draggable={false}
           className="absolute inset-0 w-full h-full pointer-events-none select-none"
         />
+      )}
+
+      {/* Visible fallback backdrop if overlay is revealed before screenshot finishes loading */}
+      {!imageEl && (
+        <div className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
+          <div className="glass-panel rounded-xl px-4 py-2.5 text-xs text-slate-700 dark:text-slate-200 flex items-center gap-3">
+            <span>{imageFailed ? '截屏画面加载失败，请重试' : '正在准备截屏画面…'}</span>
+            <button
+              type="button"
+              onClick={() => void window.snapyra.cancelCapture()}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-medium cursor-pointer"
+            >
+              取消 (Esc)
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Dim mask with cutout + crisp active-rect outline */}

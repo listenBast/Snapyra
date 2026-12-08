@@ -1,6 +1,6 @@
 [package]
 name = "snapyra"
-version = "1.2.0"
+version = "1.2.1"
 description = "Ultra-light cross-platform screenshot, hardware screen recording, scrolling capture, screen pinning, and offline OCR utility"
 authors = ["listenBast"]
 license = "MIT"

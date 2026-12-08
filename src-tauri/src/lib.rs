@@ -122,11 +122,11 @@ fn serve_media_request(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Use a lean 2-worker Tokio runtime instead of 1 worker per CPU core (10-16 threads).
-    // Cuts idle thread count and per-thread malloc magazine fragmentation dramatically.
+    // Use a balanced 4-worker Tokio runtime (low RAM while preventing worker starvation
+    // when dialogs, capture I/O, and WebView2 IPC run concurrently on Windows).
     let _lean_rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .max_blocking_threads(4)
+        .worker_threads(4)
+        .max_blocking_threads(8)
         .thread_stack_size(512 * 1024)
         .enable_all()
         .build()
@@ -135,7 +135,10 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            windows_mgr::open_dashboard(app);
+            let app_c = app.clone();
+            tauri::async_runtime::spawn(async move {
+                windows_mgr::open_dashboard(&app_c);
+            });
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())

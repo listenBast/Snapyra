@@ -229,7 +229,7 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
     if hide_dashboard {
         if let Some(dash) = app.get_webview_window(DASHBOARD_LABEL) {
             let _ = dash.hide();
-            std::thread::sleep(std::time::Duration::from_millis(120));
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
         }
     }
 
@@ -246,56 +246,84 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
     let all_count = monitors.len();
     let session_id = generate_id("sess");
 
-    // Run window-list detection in parallel with screen capture to shave ~40ms off launch time
+    let monitor_metrics: Vec<(i32, i32, i32, i32, f64)> = monitors
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x, p.y, s.width as i32, s.height as i32, m.scale_factor())
+        })
+        .collect();
+
+    // Run window-list detection in parallel with screen capture off the Tokio worker threads
     let my_pid = std::process::id();
     let app_for_win = app.clone();
     let auto_detect = settings.auto_detect_windows;
-    let win_handle = std::thread::spawn(move || {
+    let metrics_for_win = monitor_metrics.clone();
+    let win_task = tauri::async_runtime::spawn_blocking(move || {
         if auto_detect {
-            list_windows(&app_for_win, my_pid)
+            list_windows(&app_for_win, my_pid, &metrics_for_win)
         } else {
             vec![]
         }
     });
 
-    // Capture all monitors straight to temp PNGs (zero Base64 encoding, zero 16MB JSON IPC!)
-    let mut captured_monitors = Vec::with_capacity(monitors.len());
-    for (idx, mon) in monitors.iter().enumerate() {
-        let scale = mon.scale_factor();
-        let pos = mon.position();
-        let size = mon.size();
-        let bounds = Rect {
-            x: (pos.x as f64) / scale,
-            y: (pos.y as f64) / scale,
-            width: (size.width as f64) / scale,
-            height: (size.height as f64) / scale,
-        };
-        let display_id = (idx as u32) + 1;
+    // Capture all monitors straight to temp PNGs inside spawn_blocking (never stalls Tokio workers)
+    let mon_inputs: Vec<(usize, i32, i32, u32, u32, f64, Rect, u32)> = monitors
+        .iter()
+        .enumerate()
+        .map(|(idx, mon)| {
+            let scale = mon.scale_factor();
+            let pos = mon.position();
+            let size = mon.size();
+            let bounds = Rect {
+                x: (pos.x as f64) / scale,
+                y: (pos.y as f64) / scale,
+                width: (size.width as f64) / scale,
+                height: (size.height as f64) / scale,
+            };
+            (idx, pos.x, pos.y, size.width, size.height, scale, bounds, (idx as u32) + 1)
+        })
+        .collect();
 
-        let (filename, file_path, img_w, img_h) = match capture_display_to_file(&bounds, scale, all_count) {
-            Ok(res) => res,
-            Err(err) => {
-                close_all_captures(app);
-                if hide_dashboard {
-                    open_dashboard(app);
-                }
-                return Err(err);
+    let cap_results = tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(mon_inputs.len());
+        for (idx, px, py, pw, ph, scale, bounds, display_id) in mon_inputs {
+            let (filename, file_path, img_w, img_h) = capture_display_to_file(&bounds, scale, all_count)?;
+            out.push((idx, px, py, pw, ph, scale, bounds, display_id, filename, file_path, img_w, img_h));
+        }
+        Ok::<_, String>(out)
+    })
+    .await
+    .map_err(|e| format!("Capture task failed: {e}"))?;
+
+    let raw_captured = match cap_results {
+        Ok(v) => v,
+        Err(err) => {
+            close_all_captures(app);
+            if hide_dashboard {
+                open_dashboard(app);
             }
-        };
+            return Err(err);
+        }
+    };
+
+    let mut captured_monitors = Vec::with_capacity(raw_captured.len());
+    for (idx, px, py, pw, ph, scale, bounds, display_id, filename, file_path, img_w, img_h) in raw_captured {
         let stream_url = capture_url_for_filename(&filename);
         state.lock().unwrap().capture_files.insert(filename, file_path);
-        captured_monitors.push((idx, mon, scale, bounds, display_id, stream_url, img_w, img_h));
+        captured_monitors.push((idx, px, py, pw, ph, scale, bounds, display_id, stream_url, img_w, img_h));
     }
 
-    let windows: Vec<DetectedWindow> = win_handle.join().unwrap_or_default();
+    let windows: Vec<DetectedWindow> = win_task.await.unwrap_or_default();
     if windows.iter().any(|w| w.pid != my_pid as i64 && !w.title.trim().is_empty()) {
         state.lock().unwrap().capture_verified_ok = true;
     }
 
     let mut primary_label: Option<String> = None;
 
-    for (idx, mon, scale, bounds, display_id, data_url, img_w, img_h) in captured_monitors {
-        let pos = mon.position();
+    for (idx, px, py, pw, ph, scale, bounds, display_id, data_url, img_w, img_h) in captured_monitors {
+        let _ = (pw, ph);
 
         let local_windows: Vec<DetectedWindow> = windows
             .iter()
@@ -356,7 +384,7 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
 
         let is_primary = primary_mon
             .as_ref()
-            .map(|pm| pm.position().x == pos.x && pm.position().y == pos.y)
+            .map(|pm| pm.position().x == px && pm.position().y == py)
             .unwrap_or(idx == 0);
         if is_primary || primary_label.is_none() {
             primary_label = Some(label.clone());
@@ -367,7 +395,10 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
             WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
                 .decorations(false)
                 .transparent(true)
-                .visible(false)
+                // On macOS keep hidden until first paint to avoid WKWebView white flash;
+                // on Windows WebView2 transparent windows have no white flash and hidden
+                // state can throttle initial painting/decoding.
+                .visible(cfg!(target_os = "windows"))
                 .resizable(false)
                 .shadow(false)
                 .always_on_top(true)
@@ -381,9 +412,8 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
             macos_ext::set_overlay_window_style(&win);
             #[cfg(target_os = "windows")]
             {
-                let size = mon.size();
-                let _ = win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
-                let _ = win.set_size(tauri::PhysicalSize::new(size.width, size.height));
+                let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                let _ = win.set_size(tauri::PhysicalSize::new(pw, ph));
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -398,12 +428,13 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         g.capture_primary_label = primary_label.clone();
     }
 
-    // Safety fallback: if any capture overlay hasn't self-revealed after painting within 350ms,
-    // reveal all capture overlays cleanly so the user is never left waiting.
+    // Safety fallback: if any capture overlay hasn't self-revealed after painting,
+    // reveal cleanly (longer grace on Windows so WebView2 finishes cold-start paint first).
     let app_fb = app.clone();
     let expected_labels: Vec<String> = state.lock().unwrap().capture_labels.clone();
+    let fallback_ms = if cfg!(target_os = "windows") { 1800 } else { 350 };
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(350));
+        std::thread::sleep(std::time::Duration::from_millis(fallback_ms));
         for lbl in expected_labels {
             if let Some(w) = app_fb.get_webview_window(&lbl) {
                 if !w.is_visible().unwrap_or(true) {
@@ -1170,13 +1201,19 @@ pub fn register_all_shortcuts(app: &AppHandle) {
                         });
                     }
                     "pin" | "pinAlt" => {
-                        let _ = create_pin_from_clipboard(&app_c);
+                        tauri::async_runtime::spawn(async move {
+                            let _ = create_pin_from_clipboard(&app_c);
+                        });
                     }
                     "toggleAllPins" => {
-                        toggle_all_pins(&app_c);
+                        tauri::async_runtime::spawn(async move {
+                            toggle_all_pins(&app_c);
+                        });
                     }
                     "openDashboard" => {
-                        open_dashboard(&app_c);
+                        tauri::async_runtime::spawn(async move {
+                            open_dashboard(&app_c);
+                        });
                     }
                     _ => {}
                 }

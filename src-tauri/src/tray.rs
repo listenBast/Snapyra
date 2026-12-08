@@ -78,22 +78,40 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
                     crate::recording::toggle_pause_resume(app);
                 }
                 "rec_cancel" => {
-                    crate::recording::cancel_recording(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::recording::cancel_recording(&app_c);
+                    });
                 }
                 "pin_clipboard" => {
-                    let _ = crate::windows_mgr::create_pin_from_clipboard(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::windows_mgr::create_pin_from_clipboard(&app_c);
+                    });
                 }
                 "toggle_all_pins" => {
-                    crate::windows_mgr::toggle_all_pins(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::windows_mgr::toggle_all_pins(&app_c);
+                    });
                 }
                 "disable_click_through" => {
-                    crate::windows_mgr::disable_all_click_through(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::windows_mgr::disable_all_click_through(&app_c);
+                    });
                 }
                 "close_all_pins" => {
-                    crate::windows_mgr::close_all_pins(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::windows_mgr::close_all_pins(&app_c);
+                    });
                 }
                 "open_dashboard" => {
-                    crate::windows_mgr::open_dashboard(app);
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::windows_mgr::open_dashboard(&app_c);
+                    });
                 }
                 "quit" => {
                     crate::recording::cancel_recording(app);

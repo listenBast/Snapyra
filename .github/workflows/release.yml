@@ -56,9 +56,36 @@ jobs:
           npx tauri build --target ${{ matrix.target }}
           node scripts/pack-tauri-dmg.mjs --target ${{ matrix.target }}
 
+      - name: Run Windows Native Win32 Integration Tests
+        if: runner.os == 'Windows'
+        run: |
+          npm run build:renderer
+          cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
+
       - name: Build Tauri v2 Release (Windows)
         if: runner.os == 'Windows'
         run: npm run build
+
+      - name: Windows Runtime Smoke Test (No Crash, Zero Console Subprocesses)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "src-tauri\target\release\snapyra.exe"
+          if (-not (Test-Path $exe)) { throw "Missing built snapyra.exe" }
+          $proc = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 4
+          if ($proc.HasExited) {
+            throw "snapyra.exe exited prematurely with code $($proc.ExitCode)"
+          }
+          $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($proc.Id)"
+          $bad = $children | Where-Object { $_.Name -match 'powershell|pwsh|cmd\.exe|conhost|reg\.exe' }
+          if ($bad) {
+            $names = ($bad | ForEach-Object { $_.Name }) -join ", "
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            throw "Unexpected console subprocesses spawned by snapyra.exe: $names"
+          }
+          Write-Host "Smoke test PASSED: snapyra.exe alive (PID $($proc.Id)), child processes: $(($children | ForEach-Object { $_.Name }) -join ', ')"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
       - name: Upload Tauri Bundles
         uses: actions/upload-artifact@v4

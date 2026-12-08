@@ -48,14 +48,20 @@ pub fn capture_session_ready(
 }
 
 #[tauri::command]
-pub fn capture_complete_copy(
+pub async fn capture_complete_copy(
     app: AppHandle,
-    state: State<SharedState>,
+    state: State<'_, SharedState>,
     payload: CaptureCopyPayload,
 ) -> Result<bool, String> {
     let bytes = data_url_to_bytes(&payload.image_data_url)?;
     let settings = state.lock().unwrap().settings.clone();
-    copy_image_bytes_to_clipboard(&app, &bytes, payload.scale_factor, settings.retina_export)?;
+    let app_c = app.clone();
+    let bytes_c = bytes.clone();
+    let sf = payload.scale_factor;
+    let retina = settings.retina_export;
+    tauri::async_runtime::spawn_blocking(move || copy_image_bytes_to_clipboard(&app_c, &bytes_c, sf, retina))
+        .await
+        .map_err(|e| e.to_string())??;
     if settings.play_sound {
         play_shutter_sound();
     }
@@ -103,7 +109,10 @@ pub async fn capture_complete_save(
         let _ = tx.send(p.and_then(|fp| fp.into_path().ok()));
     });
 
-    let chosen = rx.recv().ok().flatten();
+    let chosen = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten();
     let Some(file_path) = chosen else {
         return Ok(SaveResponse {
             saved: false,
@@ -143,9 +152,9 @@ pub async fn capture_complete_save(
 }
 
 #[tauri::command]
-pub fn capture_complete_pin(
+pub async fn capture_complete_pin(
     app: AppHandle,
-    state: State<SharedState>,
+    state: State<'_, SharedState>,
     payload: CapturePinPayload,
 ) -> Result<PinCreatedResponse, String> {
     let bytes = data_url_to_bytes(&payload.image_data_url)?;
@@ -207,8 +216,8 @@ pub async fn capture_run_ocr(
 }
 
 #[tauri::command]
-pub fn capture_copy_text(app: AppHandle, text: String, close_capture: bool) -> bool {
-    copy_text_to_clipboard(&text);
+pub async fn capture_copy_text(app: AppHandle, text: String, close_capture: bool) -> bool {
+    let _ = tauri::async_runtime::spawn_blocking(move || copy_text_to_clipboard(&text)).await;
     if close_capture {
         close_all_captures(&app);
     }
@@ -221,12 +230,12 @@ pub fn capture_open_url(url: String) -> bool {
 }
 
 #[tauri::command]
-pub fn capture_overlay_ready(app: AppHandle, window: tauri::WebviewWindow) {
+pub async fn capture_overlay_ready(app: AppHandle, window: tauri::WebviewWindow) {
     reveal_capture_overlay(&app, &window);
 }
 
 #[tauri::command]
-pub fn capture_cancel(app: AppHandle) -> bool {
+pub async fn capture_cancel(app: AppHandle) -> bool {
     close_all_captures(&app);
     true
 }
@@ -257,7 +266,7 @@ pub async fn record_stop(app: AppHandle) -> Option<RecordingResult> {
 }
 
 #[tauri::command]
-pub fn record_cancel(app: AppHandle) -> bool {
+pub async fn record_cancel(app: AppHandle) -> bool {
     crate::recording::cancel_recording(&app);
     true
 }
@@ -304,7 +313,7 @@ pub async fn scroll_finish(app: AppHandle, action: String) -> Result<bool, Strin
 }
 
 #[tauri::command]
-pub fn scroll_cancel(app: AppHandle) -> bool {
+pub async fn scroll_cancel(app: AppHandle) -> bool {
     crate::scroll_capture::cancel_scroll_capture(&app);
     true
 }
@@ -364,7 +373,11 @@ pub async fn record_save_as(
         let _ = tx.send(p.and_then(|fp| fp.into_path().ok()));
     });
 
-    if let Some(target) = rx.recv().ok().flatten() {
+    let chosen = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten();
+    if let Some(target) = chosen {
         fs::copy(&src, &target).map_err(|e| e.to_string())?;
         return Ok(SaveResponse {
             saved: true,
@@ -405,7 +418,11 @@ pub async fn record_export_gif(
         let _ = tx.send(p.and_then(|fp| fp.into_path().ok()));
     });
 
-    let Some(target) = rx.recv().ok().flatten() else {
+    let Some(target) = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten()
+    else {
         return Ok(GifSaveResponse {
             saved: false,
             file_path: None,
@@ -433,7 +450,8 @@ pub fn record_reveal_file(file_path: String) -> bool {
 }
 
 #[tauri::command]
-pub fn record_delete(app: AppHandle, state: State<SharedState>, id: String) -> bool {
+pub async fn record_delete(app: AppHandle, id: String) -> bool {
+    let state = app.state::<SharedState>();
     let label = format!("rec-preview-{id}");
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.destroy();
@@ -459,12 +477,12 @@ pub fn record_delete(app: AppHandle, state: State<SharedState>, id: String) -> b
 // ---------------- Pins ----------------
 
 #[tauri::command]
-pub fn pin_create_from_clipboard(app: AppHandle) -> ClipboardPinResponse {
+pub async fn pin_create_from_clipboard(app: AppHandle) -> ClipboardPinResponse {
     create_pin_from_clipboard(&app)
 }
 
 #[tauri::command]
-pub fn pin_create_from_image(app: AppHandle, params: CreateImagePinParams) -> PinCreatedResponse {
+pub async fn pin_create_from_image(app: AppHandle, params: CreateImagePinParams) -> PinCreatedResponse {
     let pin_id = create_image_pin(
         &app,
         params.image_data_url,
@@ -534,7 +552,8 @@ pub fn pin_update_image(
 }
 
 #[tauri::command]
-pub fn pin_copy_image(app: AppHandle, state: State<SharedState>, id: String) -> bool {
+pub async fn pin_copy_image(app: AppHandle, id: String) -> bool {
+    let state = app.state::<SharedState>();
     let (file_opt, img_opt, sf, retina) = {
         let g = state.lock().unwrap();
         let p = g.pins.get(&id);
@@ -814,7 +833,7 @@ pub fn close_pin_inner(app: &AppHandle, id: &str) {
 }
 
 #[tauri::command]
-pub fn pin_close(app: AppHandle, id: String) -> bool {
+pub async fn pin_close(app: AppHandle, id: String) -> bool {
     close_pin_inner(&app, &id);
     true
 }
@@ -825,7 +844,8 @@ pub fn pin_list(state: State<SharedState>) -> Vec<PinSummary> {
 }
 
 #[tauri::command]
-pub fn pin_focus(app: AppHandle, state: State<SharedState>, id: String) -> bool {
+pub async fn pin_focus(app: AppHandle, id: String) -> bool {
+    let state = app.state::<SharedState>();
     let label_opt = {
         let mut g = state.lock().unwrap();
         if let Some(p) = g.pins.get_mut(&id) {
@@ -847,12 +867,12 @@ pub fn pin_focus(app: AppHandle, state: State<SharedState>, id: String) -> bool 
 }
 
 #[tauri::command]
-pub fn pin_toggle_all(app: AppHandle) -> bool {
+pub async fn pin_toggle_all(app: AppHandle) -> bool {
     toggle_all_pins(&app)
 }
 
 #[tauri::command]
-pub fn pin_close_all(app: AppHandle) -> bool {
+pub async fn pin_close_all(app: AppHandle) -> bool {
     crate::windows_mgr::close_all_pins(&app);
     true
 }
@@ -911,7 +931,8 @@ pub fn history_clear(app: AppHandle, state: State<SharedState>) -> bool {
 }
 
 #[tauri::command]
-pub fn history_copy(app: AppHandle, state: State<SharedState>, id: String) -> bool {
+pub async fn history_copy(app: AppHandle, id: String) -> bool {
+    let state = app.state::<SharedState>();
     let item = state
         .lock()
         .unwrap()
@@ -930,11 +951,11 @@ pub fn history_copy(app: AppHandle, state: State<SharedState>, id: String) -> bo
 }
 
 #[tauri::command]
-pub fn history_pin(
+pub async fn history_pin(
     app: AppHandle,
-    state: State<SharedState>,
     id: String,
 ) -> Option<PinCreatedResponse> {
+    let state = app.state::<SharedState>();
     let item = state
         .lock()
         .unwrap()
@@ -987,7 +1008,8 @@ pub async fn history_run_ocr(
 }
 
 #[tauri::command]
-pub fn history_open_recording(app: AppHandle, state: State<SharedState>, id: String) -> bool {
+pub async fn history_open_recording(app: AppHandle, id: String) -> bool {
+    let state = app.state::<SharedState>();
     let item = state
         .lock()
         .unwrap()
@@ -1122,7 +1144,8 @@ pub async fn settings_choose_dir(app: AppHandle) -> Option<String> {
     app.dialog().file().pick_folder(move |p| {
         let _ = tx.send(p.and_then(|fp| fp.into_path().ok()));
     });
-    rx.recv()
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
         .ok()
         .flatten()
         .map(|p| p.to_string_lossy().to_string())
@@ -1173,7 +1196,7 @@ pub fn system_open_privacy_settings() -> bool {
 }
 
 #[tauri::command]
-pub fn dashboard_show(app: AppHandle) -> bool {
+pub async fn dashboard_show(app: AppHandle) -> bool {
     open_dashboard(&app);
     true
 }

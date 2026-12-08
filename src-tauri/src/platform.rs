@@ -232,9 +232,17 @@ pub fn capture_region_rgba(bounds: &Rect, scale_factor: f64) -> Result<image::Rg
     }
 }
 
-pub fn list_windows(app: &AppHandle, exclude_pid: u32) -> Vec<DetectedWindow> {
+/// Lists visible desktop windows. On Windows, pass pre-fetched physical monitor metrics
+/// `(phys_x, phys_y, phys_w, phys_h, scale)` so this never touches `app.available_monitors()`
+/// from a background thread.
+pub fn list_windows(
+    app: &AppHandle,
+    exclude_pid: u32,
+    monitor_metrics: &[(i32, i32, i32, i32, f64)],
+) -> Vec<DetectedWindow> {
     #[cfg(target_os = "macos")]
     {
+        let _ = monitor_metrics;
         #[derive(Deserialize)]
         struct Resp {
             windows: Vec<DetectedWindow>,
@@ -257,20 +265,15 @@ pub fn list_windows(app: &AppHandle, exclude_pid: u32) -> Vec<DetectedWindow> {
 
     #[cfg(target_os = "windows")]
     {
-        let monitors: Vec<crate::win_native::MonitorMetrics> = app
-            .available_monitors()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|m| {
-                let p = m.position();
-                let s = m.size();
-                crate::win_native::MonitorMetrics {
-                    phys_x: p.x,
-                    phys_y: p.y,
-                    phys_w: s.width as i32,
-                    phys_h: s.height as i32,
-                    scale: m.scale_factor(),
-                }
+        let _ = app;
+        let monitors: Vec<crate::win_native::MonitorMetrics> = monitor_metrics
+            .iter()
+            .map(|&(phys_x, phys_y, phys_w, phys_h, scale)| crate::win_native::MonitorMetrics {
+                phys_x,
+                phys_y,
+                phys_w,
+                phys_h,
+                scale,
             })
             .collect();
         crate::win_native::list_windows(exclude_pid, &monitors)
@@ -278,7 +281,7 @@ pub fn list_windows(app: &AppHandle, exclude_pid: u32) -> Vec<DetectedWindow> {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (app, exclude_pid);
+        let _ = (app, exclude_pid, monitor_metrics);
         vec![]
     }
 }
@@ -343,7 +346,8 @@ $lines = $res.Lines | ForEach-Object {{ $_.Text }}
 "#
         );
         let out = hidden_command("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps])
+            .stdin(std::process::Stdio::null())
             .output()
             .map_err(|e| format!("Windows OCR failed: {e}"))?;
         let _ = fs::remove_file(&tmp);
@@ -802,22 +806,24 @@ pub fn trim_process_memory() {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub const WIN_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-sync";
-
 pub fn apply_low_memory_webview_flags<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     builder: tauri::WebviewWindowBuilder<'a, R, M>,
     ephemeral: bool,
 ) -> tauri::WebviewWindowBuilder<'a, R, M> {
-    let mut b = builder;
-    if ephemeral {
-        b = b.incognito(true);
-    }
-    #[cfg(target_os = "windows")]
+    #[cfg(target_os = "macos")]
     {
-        b = b.additional_browser_args(WIN_WEBVIEW_ARGS);
+        if ephemeral {
+            return builder.incognito(true);
+        }
+        builder
     }
-    b
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Keep a single uniform default WebView2 environment across all windows on Windows
+        // to avoid multi-window controller initialization stalls or hangs.
+        let _ = ephemeral;
+        builder
+    }
 }
 
 static APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
@@ -826,37 +832,46 @@ pub fn init_app_handle(app: &AppHandle) {
     let _ = APP_HANDLE.set(app.clone());
 }
 
-/// Records the WebKit GPU helper PID of a freshly shown WebView window (after it painted).
+/// Records the WebKit GPU helper PID of a freshly shown WebView window (macOS only).
 pub fn remember_gpu_pid_later(app: &AppHandle, label: String) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        if let Some(w) = app.get_webview_window(&label) {
-            crate::macos_ext::remember_webkit_gpu_pid(&w);
-        }
-    });
+    #[cfg(target_os = "macos")]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if let Some(w) = app.get_webview_window(&label) {
+                crate::macos_ext::remember_webkit_gpu_pid(&w);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, label);
+    }
 }
 
-/// After Snapyra has had no WebView open for a while, shut down WebKit's shared GPU and
-/// networking helper processes so standby memory returns to the bare Rust process.
-/// A short grace period keeps back-to-back captures instant.
+/// After Snapyra has had no WebView open for a while on macOS, shut down WebKit's shared GPU
+/// and networking helper processes so standby memory returns to the bare Rust process.
 fn schedule_webkit_idle_teardown() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static IDLE_GEN: AtomicU64 = AtomicU64::new(0);
-    let gen = IDLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(20));
-        if IDLE_GEN.load(Ordering::SeqCst) != gen {
-            return;
-        }
-        let Some(app) = APP_HANDLE.get() else { return };
-        if !app.webview_windows().is_empty() {
-            return;
-        }
-        let _ = app.run_on_main_thread(crate::macos_ext::webkit_idle_teardown);
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        trim_process_memory();
-    });
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static IDLE_GEN: AtomicU64 = AtomicU64::new(0);
+        let gen = IDLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            if IDLE_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let Some(app) = APP_HANDLE.get() else { return };
+            if !app.webview_windows().is_empty() {
+                return;
+            }
+            let _ = app.run_on_main_thread(crate::macos_ext::webkit_idle_teardown);
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            trim_process_memory();
+        });
+    }
 }
 
 pub fn schedule_memory_trim() {
