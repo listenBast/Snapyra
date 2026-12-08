@@ -1,7 +1,5 @@
 node_modules/
 dist/
-dist-electron/
-release/
 release-tauri/
 src-tauri/target/
 src-tauri/gen/

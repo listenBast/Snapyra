@@ -223,9 +223,9 @@ export const DashboardWindow: React.FC = () => {
   ];
 
   return (
-    <div className="w-full h-full bg-[#f5f7fb] dark:bg-[#0b0e14] text-slate-900 dark:text-slate-100 flex overflow-hidden transition-colors duration-200">
+    <div className="w-full h-full bg-[#f5f7fb] dark:bg-[#0b0e14] text-slate-900 dark:text-slate-100 flex overflow-hidden">
       {/* Left Navigation Sidebar */}
-      <aside className="w-[228px] shrink-0 border-r border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0e121b] flex flex-col transition-colors duration-200">
+      <aside className="w-[228px] shrink-0 border-r border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0e121b] flex flex-col">
         {/* macOS Traffic Lights Safe Drag Bar */}
         {isMac && <div className="h-10 shrink-0 app-drag" />}
 
@@ -234,7 +234,7 @@ export const DashboardWindow: React.FC = () => {
           <img
             src={logoImg}
             alt="SnapAura"
-            className="w-9 h-9 rounded-xl shrink-0 drop-shadow-md"
+            className="w-9 h-9 rounded-xl shrink-0 ring-1 ring-black/6 dark:ring-white/10"
             draggable={false}
           />
           <div>
@@ -252,7 +252,7 @@ export const DashboardWindow: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.snapaura.startCapture('standard', true)}
-            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white text-xs font-semibold flex items-center justify-between shadow-lg shadow-sky-500/20 cursor-pointer transition"
+            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white text-xs font-semibold flex items-center justify-between shadow-sm cursor-pointer transition-colors duration-100"
           >
             <span className="flex items-center gap-2">
               <Camera className="w-4 h-4" />
@@ -266,7 +266,7 @@ export const DashboardWindow: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.snapaura.startCapture('record', true)}
-            className="w-full py-2 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/18 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-600 dark:text-rose-200 text-xs font-medium flex items-center justify-between cursor-pointer transition border border-rose-500/20 dark:border-rose-500/25"
+            className="w-full py-2 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/18 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-600 dark:text-rose-200 text-xs font-medium flex items-center justify-between cursor-pointer transition-colors duration-100 border border-rose-500/20 dark:border-rose-500/25"
           >
             <span className="flex items-center gap-2">
               <Video className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
@@ -280,7 +280,7 @@ export const DashboardWindow: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.snapaura.startCapture('ocr', true)}
-            className="w-full py-2 px-3 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between cursor-pointer transition border border-slate-200/80 dark:border-white/[0.06]"
+            className="w-full py-2 px-3 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between cursor-pointer transition-colors duration-100 border border-slate-200/80 dark:border-white/[0.06]"
           >
             <span className="flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300" />
@@ -298,7 +298,7 @@ export const DashboardWindow: React.FC = () => {
               if (!res.created && res.reason) showToast(res.reason);
               else showToast('已从剪贴板创建悬浮贴图');
             }}
-            className="w-full py-2 px-3 rounded-xl bg-slate-100/80 hover:bg-slate-200/80 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between cursor-pointer transition border border-slate-200/80 dark:border-white/[0.06]"
+            className="w-full py-2 px-3 rounded-xl bg-slate-100/80 hover:bg-slate-200/80 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between cursor-pointer transition-colors duration-100 border border-slate-200/80 dark:border-white/[0.06]"
           >
             <span className="flex items-center gap-2">
               <ClipboardPaste className="w-3.5 h-3.5 text-sky-500 dark:text-sky-300" />
@@ -321,7 +321,7 @@ export const DashboardWindow: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between cursor-pointer transition ${
+              className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between cursor-pointer transition-colors duration-100 ${
                 tab === item.id
                   ? 'bg-sky-500/12 dark:bg-sky-500/18 text-sky-600 dark:text-sky-300 border border-sky-500/25 dark:border-sky-400/25'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/6 border border-transparent'
@@ -357,7 +357,7 @@ export const DashboardWindow: React.FC = () => {
                     key={t.id}
                     type="button"
                     onClick={() => void updateSetting({ theme: t.id })}
-                    className={`py-1.5 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition font-medium ${
+                    className={`py-1.5 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-colors duration-100 font-medium ${
                       active
                         ? 'bg-white dark:bg-sky-500 text-slate-900 dark:text-white shadow-xs'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -376,7 +376,7 @@ export const DashboardWindow: React.FC = () => {
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top macOS Drag Region */}
-        <div className="h-10 shrink-0 app-drag border-b border-slate-200/80 dark:border-white/[0.06] bg-white/60 dark:bg-transparent px-6 flex items-center text-xs font-medium text-slate-700 dark:text-slate-300">
+        <div className="h-10 shrink-0 app-drag border-b border-slate-200/80 dark:border-white/[0.06] bg-[#f5f7fb] dark:bg-[#0b0e14] px-6 flex items-center text-xs font-medium text-slate-700 dark:text-slate-300">
           {tab === 'history' && '历史记录'}
           {tab === 'pins' && '活动贴图'}
           {tab === 'settings' && '设置'}

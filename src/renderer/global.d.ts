@@ -1,4 +1,4 @@
-import type { SnapAuraAPI } from '../preload/index';
+import type { SnapAuraAPI } from '../shared/api';
 
 declare global {
   interface Window {

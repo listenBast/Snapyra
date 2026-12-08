@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { SnapAuraAPI } from '../preload/index';
+import type { SnapAuraAPI } from '../shared/api';
 import type {
   AppSettings,
   CaptureMode,
@@ -32,9 +32,7 @@ function createTauriEventSub<T>(eventName: string, cb: (payload: T) => void): ()
 }
 
 /**
- * Dual-runtime bridge:
- * - In Electron, preload injects `window.snapaura` directly.
- * - In Tauri v2, this installs an identical `window.snapaura` backed by Rust Tauri commands & events.
+ * Installs `window.snapaura` backed by Rust Tauri v2 commands & events.
  */
 export function initRuntimeBridge(): void {
   if (typeof window === 'undefined') return;

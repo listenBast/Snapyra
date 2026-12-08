@@ -2,8 +2,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl,
+    WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_dialog::DialogExt;
@@ -33,9 +35,33 @@ pub fn resolve_theme(app: &AppHandle) -> String {
     }
 }
 
+pub fn theme_window_bg(resolved: &str) -> Color {
+    if resolved == "light" {
+        Color(0xf5, 0xf7, 0xfb, 0xff)
+    } else {
+        Color(0x0b, 0x0e, 0x14, 0xff)
+    }
+}
+
 pub fn apply_theme(app: &AppHandle, theme: &str) {
     macos_ext::set_app_appearance(app, theme);
     let resolved = resolve_theme(app);
+    let bg = theme_window_bg(&resolved);
+    let win_theme = match theme {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    };
+    if let Some(dash) = app.get_webview_window(DASHBOARD_LABEL) {
+        let _ = dash.set_theme(win_theme);
+        let _ = dash.set_background_color(Some(bg));
+    }
+    for (label, win) in app.webview_windows() {
+        if label.starts_with("rec-preview-") {
+            let _ = win.set_theme(win_theme);
+            let _ = win.set_background_color(Some(bg));
+        }
+    }
     let _ = app.emit("theme:changed", &resolved);
 }
 
@@ -72,6 +98,21 @@ pub fn open_dashboard(app: &AppHandle) {
         return;
     }
 
+    let resolved = resolve_theme(app);
+    let bg = theme_window_bg(&resolved);
+    let setting_theme = app
+        .state::<SharedState>()
+        .lock()
+        .unwrap()
+        .settings
+        .theme
+        .clone();
+    let win_theme = match setting_theme.as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    };
+
     let mut builder = WebviewWindowBuilder::new(
         app,
         DASHBOARD_LABEL,
@@ -80,6 +121,8 @@ pub fn open_dashboard(app: &AppHandle) {
     .title("SnapAura")
     .inner_size(1080.0, 720.0)
     .min_inner_size(860.0, 560.0)
+    .background_color(bg)
+    .theme(win_theme)
     .center();
 
     #[cfg(target_os = "macos")]

@@ -18,13 +18,15 @@ function applyHtmlTheme(resolved: 'light' | 'dark'): void {
 }
 
 export const App: React.FC = () => {
-  useEffect(() => {
-    void window.snapaura.getResolvedTheme().then(applyHtmlTheme);
-    return window.snapaura.onThemeChanged(applyHtmlTheme);
-  }, []);
-
   const hash = window.location.hash || '#/dashboard';
   const route = hash.replace(/^#/, '').split('?')[0];
+
+  useEffect(() => {
+    const isSolid = route === '/dashboard' || route === '/record-preview' || route === '' || route === '/';
+    document.documentElement.classList.toggle('solid-window', isSolid);
+    void window.snapaura.getResolvedTheme().then(applyHtmlTheme);
+    return window.snapaura.onThemeChanged(applyHtmlTheme);
+  }, [route]);
 
   switch (route) {
     case '/capture':

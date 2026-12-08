@@ -617,11 +617,14 @@ pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
             .insert(result.id.clone(), result.clone());
     }
 
+    let resolved = crate::windows_mgr::resolve_theme(app);
+    let bg = crate::windows_mgr::theme_window_bg(&resolved);
     let url = format!("index.html#/record-preview?id={}", result.id);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
         .title("SnapAura 录屏预览")
         .inner_size(540.0, 430.0)
         .min_inner_size(420.0, 340.0)
+        .background_color(bg)
         .always_on_top(true)
         .center();
 

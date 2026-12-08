@@ -2,7 +2,7 @@
 
 轻量级跨平台截屏、硬件录屏、悬浮贴图与离线 OCR 工具。
 
-基于 **Tauri v2 + React + TypeScript + 原生 Swift 引擎** 构建（macOS 安装包仅 **4.1 MB**，菜单栏纯待机约 **25 ~ 42 MB** 内存），同时在仓库中保留了完整的 Electron 版本方便对比或独立打包。
+基于 **Tauri v2 + Rust + React + TypeScript + macOS 原生 Swift 引擎** 构建，macOS 安装包仅 **4.1 MB**，菜单栏纯待机约 **25 ~ 42 MB** 内存。
 
 ## 主要功能
 
@@ -15,30 +15,18 @@
 
 ## 开发与打包
 
-### Tauri v2 轻量版（推荐）
-
 ```bash
+# 安装依赖
 npm install
 
 # 开发模式
-npm run tauri:dev
-
-# 打包发布（macOS 输出到 release-tauri/）
-npm run tauri:build
-```
-
-### Electron 保留版
-
-```bash
-# 开发模式
 npm run dev
 
-# 打包 macOS / Windows
-npm run dist:mac:local
-npm run dist:win
+# 打包发布（macOS 输出到 release-tauri/）
+npm run build
 ```
 
-> 仓库内置 `.github/workflows/release-tauri.yml` 与 `.github/workflows/release.yml`，推送 `v*` 标签或手动触发 workflow 即可自动构建 macOS 与 Windows 安装包。
+> 仓库内置 `.github/workflows/release.yml`，推送 `v*` 标签或手动触发 workflow 即可通过 GitHub Actions 自动构建 macOS 与 Windows 安装包。
 
 ## License
 

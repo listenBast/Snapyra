@@ -108,7 +108,8 @@ assert.ok(fs.existsSync(path.resolve(rootDir, 'build/icon.icns')), 'macOS icon.i
 assert.ok(fs.existsSync(path.resolve(rootDir, 'build/icon.png')), 'icon.png missing');
 assert.ok(fs.existsSync(path.resolve(rootDir, 'build/trayTemplate.png')), 'trayTemplate.png missing');
 assert.ok(fs.existsSync(path.resolve(rootDir, 'dist/index.html')), 'Renderer dist missing');
-assert.ok(fs.existsSync(path.resolve(rootDir, 'dist-electron/main.cjs')), 'Main bundle missing');
-assert.ok(fs.existsSync(path.resolve(rootDir, 'dist-electron/preload.cjs')), 'Preload bundle missing');
+assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/tauri.conf.json')), 'Tauri config missing');
+assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/icons/icon.icns')), 'Tauri macOS icon missing');
+assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/icons/icon.ico')), 'Tauri Windows icon missing');
 
 console.log('✅ All SnapAura core verification assertions passed!');
