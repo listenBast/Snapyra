@@ -137,6 +137,7 @@ pub fn open_dashboard(app: &AppHandle) {
     }
 
     if let Ok(win) = builder.build() {
+        crate::platform::remember_gpu_pid_later(app, DASHBOARD_LABEL.to_string());
         let _ = win.set_focus();
         macos_ext::activate_app_steal_focus(app);
         let app_c = app.clone();
@@ -420,6 +421,7 @@ pub fn reveal_capture_overlay(app: &AppHandle, window: &tauri::WebviewWindow) {
         macos_ext::activate_app_steal_focus(app);
         let _ = window.set_focus();
     }
+    crate::platform::remember_gpu_pid_later(app, window.label().to_string());
 }
 
 pub fn create_image_pin(
@@ -717,6 +719,7 @@ fn spawn_pin_window(
         false,
     );
     if let Ok(win) = pin_builder.build() {
+        crate::platform::remember_gpu_pid_later(app, label.clone());
         macos_ext::set_floating_window_style(&win, 1, show_shadow);
         if opacity < 0.999 {
             macos_ext::set_window_opacity(&win, opacity);

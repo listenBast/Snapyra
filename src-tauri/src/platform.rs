@@ -934,6 +934,45 @@ pub fn apply_low_memory_webview_flags<'a, R: tauri::Runtime, M: tauri::Manager<R
     b
 }
 
+static APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub fn init_app_handle(app: &AppHandle) {
+    let _ = APP_HANDLE.set(app.clone());
+}
+
+/// Records the WebKit GPU helper PID of a freshly shown WebView window (after it painted).
+pub fn remember_gpu_pid_later(app: &AppHandle, label: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if let Some(w) = app.get_webview_window(&label) {
+            crate::macos_ext::remember_webkit_gpu_pid(&w);
+        }
+    });
+}
+
+/// After SnapAura has had no WebView open for a while, shut down WebKit's shared GPU and
+/// networking helper processes so standby memory returns to the bare Rust process.
+/// A short grace period keeps back-to-back captures instant.
+fn schedule_webkit_idle_teardown() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static IDLE_GEN: AtomicU64 = AtomicU64::new(0);
+    let gen = IDLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        if IDLE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let Some(app) = APP_HANDLE.get() else { return };
+        if !app.webview_windows().is_empty() {
+            return;
+        }
+        let _ = app.run_on_main_thread(crate::macos_ext::webkit_idle_teardown);
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        trim_process_memory();
+    });
+}
+
 pub fn schedule_memory_trim() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TRIM_PENDING: AtomicBool = AtomicBool::new(false);
@@ -951,6 +990,7 @@ pub fn schedule_memory_trim() {
         std::thread::sleep(std::time::Duration::from_millis(1800));
         trim_process_memory();
         TRIM_PENDING.store(false, Ordering::SeqCst);
+        schedule_webkit_idle_teardown();
     });
 }
 

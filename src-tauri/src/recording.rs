@@ -59,6 +59,7 @@ pub fn emit_recording_state(app: &AppHandle, rebuild_menu: bool) {
             None
         };
         macos_ext::native_border_update(app, rgb, cd);
+        crate::native_hud::update_record(app, &st.status, cd, st.elapsed_sec);
     }
     if rebuild_menu {
         crate::tray::rebuild_tray_menu(app);
@@ -141,6 +142,10 @@ fn spawn_border_and_hud(
     }
     if hud_y < db.y + 32.0 {
         hud_y = db.y + db.height - hud_h - 24.0;
+    }
+
+    if crate::native_hud::show_record(app, hud_x, hud_y, opts.fps, &opts.format, initial_cd) {
+        return;
     }
 
     let hud_builder = apply_low_memory_webview_flags(
@@ -741,6 +746,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         meta
     };
 
+    crate::native_hud::close(app);
     if let Some(w) = app.get_webview_window(&hud_label) {
         let _ = w.hide();
     }
@@ -903,6 +909,7 @@ pub fn cancel_recording(app: &AppHandle) {
     }
 
     macos_ext::native_border_close(app);
+    crate::native_hud::close(app);
     destroy_stale_recording_windows(app, None, None);
     emit_recording_state(app, true);
     crate::platform::schedule_memory_trim();
@@ -946,6 +953,7 @@ pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
     }
 
     if let Ok(win) = builder.build() {
+        crate::platform::remember_gpu_pid_later(app, label.clone());
         let _ = win.set_size(LogicalSize::new(540.0, 430.0));
         let app_c = app.clone();
         let id_c = result.id.clone();

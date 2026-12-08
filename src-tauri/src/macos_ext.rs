@@ -8,7 +8,7 @@ mod inner {
     use tauri::{ActivationPolicy, AppHandle, WebviewWindow};
 
     #[repr(C)]
-    struct CGColor {
+    pub struct CGColor {
         _private: [u8; 0],
     }
     unsafe impl RefEncode for CGColor {
@@ -25,23 +25,23 @@ mod inner {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
+    pub struct CGPoint {
+        pub x: f64,
+        pub y: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct CGSize {
-        width: f64,
-        height: f64,
+    pub struct CGSize {
+        pub width: f64,
+        pub height: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct CGRect {
-        origin: CGPoint,
-        size: CGSize,
+    pub struct CGRect {
+        pub origin: CGPoint,
+        pub size: CGSize,
     }
 
     unsafe impl Encode for CGPoint {
@@ -75,6 +75,16 @@ mod inner {
     #[link(name = "QuartzCore", kind = "framework")]
     extern "C" {}
 
+    pub fn cg_rgba(r: f64, g: f64, b: f64, a: f64) -> *mut CGColor {
+        unsafe { CGColorCreateGenericRGB(r, g, b, a) }
+    }
+
+    pub fn cg_release(c: *mut CGColor) {
+        if !c.is_null() {
+            unsafe { CGColorRelease(c) }
+        }
+    }
+
     #[derive(Clone, Copy)]
     struct NativeBorderHandles {
         window: usize,
@@ -86,7 +96,7 @@ mod inner {
 
     static NATIVE_BORDER: Mutex<Option<NativeBorderHandles>> = Mutex::new(None);
 
-    unsafe fn primary_screen_height() -> f64 {
+    pub unsafe fn primary_screen_height() -> f64 {
         let Some(scr_cls) = AnyClass::get("NSScreen") else {
             return 900.0;
         };
@@ -94,11 +104,7 @@ mod inner {
         if screens.is_null() {
             return 900.0;
         }
-        let count: usize = msg_send![screens, count];
-        if count == 0 {
-            return 900.0;
-        }
-        let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+        let primary: *mut AnyObject = msg_send![screens, firstObject];
         if primary.is_null() {
             return 900.0;
         }
@@ -560,6 +566,69 @@ mod inner {
         }
     }
 
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+        fn proc_name(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+    }
+
+    static LAST_GPU_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    /// Remembers the WebKit GPU helper PID used by `window` (queried from the live WKWebView,
+    /// so it can never match another app's GPU process).
+    pub fn remember_webkit_gpu_pid(window: &WebviewWindow) {
+        let _ = window.with_webview(|pw| unsafe {
+            let wv = pw.inner() as *mut AnyObject;
+            if responds(wv, objc2::sel!(_gpuProcessIdentifier)) {
+                let pid: i32 = msg_send![wv, _gpuProcessIdentifier];
+                if pid > 0 {
+                    LAST_GPU_PID.store(pid, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        });
+    }
+
+
+    unsafe fn responds(obj: *mut AnyObject, sel: objc2::runtime::Sel) -> bool {
+        if obj.is_null() {
+            return false;
+        }
+        let r: Bool = msg_send![obj, respondsToSelector: sel];
+        r.as_bool()
+    }
+
+    unsafe fn pid_name_contains(pid: i32, needle: &str) -> bool {
+        let mut buf = [0u8; 256];
+        let n = proc_name(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32);
+        n > 0 && String::from_utf8_lossy(&buf[..n as usize]).contains(needle)
+    }
+
+    /// Releases WebKit's shared helper processes once SnapAura has no WebView left
+    /// (after the dashboard / capture overlay / previews are all closed). WebKit keeps the
+    /// GPU process (~18-60 MB, holding cached IOSurfaces) and the Networking process (~5 MB)
+    /// alive indefinitely otherwise. Both are relaunched transparently on next use.
+    /// Must be called on the main thread.
+    pub fn webkit_idle_teardown() {
+        unsafe {
+            if let Some(ds_cls) = AnyClass::get("WKWebsiteDataStore") {
+                let cls_obj = ds_cls as *const AnyClass as *mut AnyObject;
+                if responds(cls_obj, objc2::sel!(_defaultNetworkProcessExists)) {
+                    let exists: Bool = msg_send![ds_cls, _defaultNetworkProcessExists];
+                    if exists.as_bool() {
+                        let ds: *mut AnyObject = msg_send![ds_cls, defaultDataStore];
+                        if responds(ds, objc2::sel!(_terminateNetworkProcess)) {
+                            let _: () = msg_send![ds, _terminateNetworkProcess];
+                        }
+                    }
+                }
+            }
+            // WebKit exposes no public way to stop its GPU helper; it relaunches it on demand.
+            let pid = LAST_GPU_PID.swap(0, std::sync::atomic::Ordering::SeqCst);
+            if pid > 0 && pid_name_contains(pid, "com.apple.WebKit.GPU") {
+                let _ = kill(pid, 15); // SIGTERM
+            }
+        }
+    }
+
     pub fn was_opened_as_hidden_or_login() -> bool {
         // Also check process args (--hidden)
         if std::env::args().any(|a| a == "--hidden") {
@@ -607,6 +676,8 @@ mod inner {
     pub fn native_border_update(_app: &AppHandle, _rgb: (f64, f64, f64), _countdown: Option<u32>) {}
     pub fn native_border_close(_app: &AppHandle) {}
     pub fn trim_process_memory() {}
+    pub fn webkit_idle_teardown() {}
+    pub fn remember_webkit_gpu_pid(_window: &WebviewWindow) {}
     pub fn was_opened_as_hidden_or_login() -> bool {
         std::env::args().any(|a| a == "--hidden")
     }

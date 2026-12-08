@@ -1,5 +1,6 @@
 mod commands;
 mod macos_ext;
+mod native_hud;
 mod platform;
 mod recording;
 mod scroll_capture;
@@ -169,6 +170,7 @@ pub fn run() {
             let shared: SharedState = Arc::new(Mutex::new(AppStateInner::init(&handle)));
             let initial_settings = shared.lock().unwrap().settings.clone();
             app.manage(shared);
+            platform::init_app_handle(&handle);
 
             macos_ext::set_app_appearance(&handle, &initial_settings.theme);
             tray::init_tray(&handle)?;

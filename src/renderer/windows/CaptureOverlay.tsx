@@ -61,7 +61,6 @@ export const CaptureOverlay: React.FC = () => {
   const [session, setSession] = useState<CaptureSessionPayload | null>(null);
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRevealedRef = useRef(false);
 
@@ -146,57 +145,17 @@ export const CaptureOverlay: React.FC = () => {
   const scaleX = imageEl && viewW ? imageEl.naturalWidth / viewW : session?.scaleFactor ?? 1;
   const scaleY = imageEl && viewH ? imageEl.naturalHeight / viewH : session?.scaleFactor ?? 1;
 
-  // Render full-resolution frozen screenshot + dark mask + selection cutout on background canvas
+  // Frozen screenshot is shown via a GPU-composited <img> and the dim mask via 4 lightweight
+  // divs (no full-screen offscreen canvas, no full-image redraw on every pointer move).
+  // Reveal the hidden native window once the screenshot has been decoded.
   useEffect(() => {
-    const canvas = bgCanvasRef.current;
-    if (!canvas || !imageEl || !session) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const cw = Math.round(viewW * dpr);
-    const ch = Math.round(viewH * dpr);
-    if (canvas.width !== cw || canvas.height !== ch) {
-      canvas.width = cw;
-      canvas.height = ch;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Crisp frozen desktop
-    ctx.drawImage(imageEl, 0, 0, viewW, viewH);
-
-    // Dim mask with cutout for selection or hovered window
-    const activeRect = selection ?? hoveredWindow?.bounds ?? null;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
-    ctx.beginPath();
-    ctx.rect(0, 0, viewW, viewH);
-    if (activeRect && activeRect.width > 1 && activeRect.height > 1) {
-      ctx.rect(activeRect.x, activeRect.y, activeRect.width, activeRect.height);
-    }
-    ctx.fill('evenodd');
-
-    // Crisp border around active rect (sky blue for screenshot, rose crimson for record)
-    if (activeRect && activeRect.width > 1 && activeRect.height > 1) {
-      const isRec = overlayMode === 'record';
-      ctx.strokeStyle = isRec ? '#F43F5E' : selection ? '#38BDF8' : '#60A5FA';
-      ctx.lineWidth = selection ? 2 : 2;
-      ctx.strokeRect(
-        activeRect.x + 0.5,
-        activeRect.y + 0.5,
-        Math.max(1, activeRect.width - 1),
-        Math.max(1, activeRect.height - 1)
-      );
-    }
-    ctx.restore();
-
-    if (!overlayRevealedRef.current) {
-      overlayRevealedRef.current = true;
-      window.setTimeout(() => {
-        window.snapaura.notifyCaptureReady();
-      }, 16);
-    }
-  }, [imageEl, session, viewW, viewH, selection, hoveredWindow, overlayMode]);
+    if (!imageEl || overlayRevealedRef.current) return;
+    overlayRevealedRef.current = true;
+    const t = window.setTimeout(() => {
+      window.snapaura.notifyCaptureReady();
+    }, 16);
+    return () => window.clearTimeout(t);
+  }, [imageEl]);
 
   // Update pixel magnifier loupe & sampled pixel color using a 1x1 scratch canvas
   // (avoids allocating a duplicate 33-60MB full-resolution 4K/5K offscreen canvas!)
@@ -857,6 +816,7 @@ export const CaptureOverlay: React.FC = () => {
         : cursorColor.hsl;
 
   const activeRect = selection ?? hoveredWindow?.bounds ?? null;
+  const maskRect = activeRect && activeRect.width > 1 && activeRect.height > 1 ? activeRect : null;
 
   const handles: Array<{ id: ResizeHandle; className: string }> = [
     { id: 'nw', className: '-top-1.5 -left-1.5 cursor-nwse-resize' },
@@ -879,7 +839,54 @@ export const CaptureOverlay: React.FC = () => {
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Background frozen screen canvas */}
-      <canvas ref={bgCanvasRef} className="block w-full h-full" />
+      {/* Frozen screen (GPU-composited image) */}
+      {session && (
+        <img
+          src={session.imageDataUrl}
+          crossOrigin="anonymous"
+          alt=""
+          draggable={false}
+          className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        />
+      )}
+
+      {/* Dim mask with cutout + crisp active-rect outline */}
+      {imageEl &&
+        (maskRect ? (
+          <>
+            <div
+              className="absolute left-0 right-0 top-0 bg-black/[0.44] pointer-events-none"
+              style={{ height: maskRect.y }}
+            />
+            <div
+              className="absolute left-0 right-0 bottom-0 bg-black/[0.44] pointer-events-none"
+              style={{ top: maskRect.y + maskRect.height }}
+            />
+            <div
+              className="absolute left-0 bg-black/[0.44] pointer-events-none"
+              style={{ top: maskRect.y, height: maskRect.height, width: maskRect.x }}
+            />
+            <div
+              className="absolute right-0 bg-black/[0.44] pointer-events-none"
+              style={{ top: maskRect.y, height: maskRect.height, left: maskRect.x + maskRect.width }}
+            />
+            <div
+              className="absolute pointer-events-none"
+              style={{
+                left: maskRect.x,
+                top: maskRect.y,
+                width: maskRect.width,
+                height: maskRect.height,
+                outline: `2px solid ${
+                  overlayMode === 'record' ? '#F43F5E' : selection ? '#38BDF8' : '#60A5FA'
+                }`,
+                outlineOffset: -1,
+              }}
+            />
+          </>
+        ) : (
+          <div className="absolute inset-0 bg-black/[0.44] pointer-events-none" />
+        ))}
 
       {/* Unified Top Mode Switcher: Screenshot <-> Record */}
       {session && imageEl && (

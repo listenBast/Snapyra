@@ -37,6 +37,9 @@ fn emit_scroll_state(app: &AppHandle) {
         .as_ref()
         .map(|s| s.live_state.clone());
     let _ = app.emit("scroll:state-changed", &snapshot);
+    if let Some(ref st) = snapshot {
+        crate::native_hud::update_scroll(app, st.status == "max_reached", st.width, st.height);
+    }
 }
 
 /// Extract a fast downsampled grayscale row table (64 columns across central 80% of width,
@@ -275,6 +278,10 @@ fn spawn_scroll_overlays(
         hud_y = db.y + db.height - hud_h - 24.0;
     }
 
+    if crate::native_hud::show_scroll(app, hud_x, hud_y, 0, 0) {
+        return;
+    }
+
     let hud_builder = apply_low_memory_webview_flags(
         WebviewWindowBuilder::new(
             app,
@@ -457,6 +464,7 @@ pub fn finish_scroll_capture(app: &AppHandle, action: &str) -> Result<bool, Stri
 
     sess.stop_flag.store(true, Ordering::Relaxed);
     macos_ext::native_border_close(app);
+    crate::native_hud::close(app);
     if let Some(w) = app.get_webview_window(&sess.border_label) {
         let _ = w.hide();
     }
@@ -530,6 +538,7 @@ pub fn cancel_scroll_capture(app: &AppHandle) {
         sess.stop_flag.store(true, Ordering::Relaxed);
     }
     macos_ext::native_border_close(app);
+    crate::native_hud::close(app);
     destroy_stale_scroll_windows(app, None, None);
     emit_scroll_state(app);
     crate::platform::schedule_memory_trim();
