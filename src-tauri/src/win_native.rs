@@ -331,7 +331,7 @@ pub fn capture_rect_to_png(x: i32, y: i32, w: u32, h: u32, out_path: &Path) -> R
     let img = capture_rect_rgba(x, y, w, h)?;
     let file = File::create(out_path).map_err(|e| format!("Failed to create PNG file: {e}"))?;
     let writer = BufWriter::new(file);
-    let encoder = PngEncoder::new_with_compression(writer, CompressionType::Fast, FilterType::Sub);
+    let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::Sub);
     encoder
         .write_image(img.as_raw(), w, h, ColorType::Rgba8.into())
         .map_err(|e| format!("Failed to encode fast PNG: {e}"))?;
@@ -672,7 +672,7 @@ fn dib_bytes_to_png(dib: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     }
 
     let mut out = Vec::new();
-    let encoder = PngEncoder::new_with_compression(&mut out, CompressionType::Fast, FilterType::Sub);
+    let encoder = PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub);
     encoder
         .write_image(&rgba, w, h, ColorType::Rgba8.into())
         .ok()?;
