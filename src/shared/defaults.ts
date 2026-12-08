@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   launchAtLogin: false,
   startSilentInTray: true,
   hideDockWhenClosed: false,
+  closeBehavior: 'tray',
   recordDefaultFps: 30,
   recordDefaultAudio: 'none',
   recordShowCursor: true,

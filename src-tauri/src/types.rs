@@ -216,6 +216,7 @@ pub struct AppSettings {
     pub launch_at_login: bool,
     pub start_silent_in_tray: bool,
     pub hide_dock_when_closed: bool,
+    pub close_behavior: String, // "tray" | "quit"
     pub record_default_fps: u32,
     pub record_default_audio: String,
     pub record_show_cursor: bool,
@@ -240,6 +241,7 @@ impl Default for AppSettings {
             launch_at_login: false,
             start_silent_in_tray: true,
             hide_dock_when_closed: false,
+            close_behavior: "tray".into(),
             record_default_fps: 30,
             record_default_audio: "none".into(),
             record_show_cursor: true,

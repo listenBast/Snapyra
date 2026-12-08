@@ -50,6 +50,10 @@ export function initRuntimeBridge(): void {
     getCaptureSession: (sessionId: string, displayId: number) =>
       invoke<CaptureSessionPayload | null>('capture_session_ready', { sessionId, displayId }),
 
+    notifyCaptureReady: () => {
+      void invoke('capture_overlay_ready');
+    },
+
     completeCaptureCopy: (payload) =>
       invoke<boolean>('capture_complete_copy', { payload }),
 

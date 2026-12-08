@@ -865,9 +865,9 @@ export const DashboardWindow: React.FC = () => {
                     </div>
                   </section>
 
-                  {/* Startup */}
+                  {/* Startup & Close */}
                   <section className="rounded-2xl bg-white dark:bg-[#121722] border border-slate-200/90 dark:border-white/10 shadow-2xs dark:shadow-none p-5 space-y-3">
-                    <h3 className="text-sm font-semibold">启动</h3>
+                    <h3 className="text-sm font-semibold">启动与关闭</h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                       <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/[0.06] cursor-pointer">
                         <span className="font-medium text-slate-900 dark:text-slate-100">开机静默启动</span>
@@ -890,6 +890,34 @@ export const DashboardWindow: React.FC = () => {
                           />
                         </label>
                       )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-1 text-xs">
+                      <span className="font-medium text-slate-900 dark:text-slate-100">关闭主窗口时</span>
+                      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/[0.06]">
+                        {(
+                          [
+                            { id: 'tray', label: '托管到状态栏' },
+                            { id: 'quit', label: '退出程序' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (settings.closeBehavior ?? 'tray') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => void updateSetting({ closeBehavior: opt.id })}
+                              className={`px-3 py-1 rounded-lg font-medium cursor-pointer transition ${
+                                active
+                                  ? 'bg-sky-500 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </section>
 

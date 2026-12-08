@@ -187,6 +187,7 @@ pub fn run() {
             commands::capture_run_ocr,
             commands::capture_copy_text,
             commands::capture_open_url,
+            commands::capture_overlay_ready,
             commands::capture_cancel,
             commands::record_start,
             commands::record_pause,

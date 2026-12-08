@@ -56,24 +56,26 @@ pub fn emit_recording_state(app: &AppHandle, rebuild_menu: bool) {
     }
 }
 
-fn spawn_border_and_hud(app: &AppHandle, opts: &StartRecordingOptions) {
-    // Clean up stale windows if any
-    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
-        let _ = w.destroy();
-    }
-    if let Some(w) = app.get_webview_window(HUD_LABEL) {
-        let _ = w.destroy();
-    }
-
+fn spawn_border_and_hud(
+    app: &AppHandle,
+    opts: &StartRecordingOptions,
+    border_label: &str,
+    hud_label: &str,
+) {
+    let db = &opts.display_bounds;
     let pad = 4.0;
-    let bx = opts.display_bounds.x + opts.region.x - pad;
-    let by = opts.display_bounds.y + opts.region.y - pad;
-    let bw = (opts.region.width + pad * 2.0).max(24.0);
-    let bh = (opts.region.height + pad * 2.0).max(24.0);
+    let left = (db.x + opts.region.x - pad).max(db.x);
+    let top = (db.y + opts.region.y - pad).max(db.y);
+    let right = (db.x + opts.region.x + opts.region.width + pad).min(db.x + db.width);
+    let bottom = (db.y + opts.region.y + opts.region.height + pad).min(db.y + db.height);
+    let bx = left;
+    let by = top;
+    let bw = (right - left).max(24.0);
+    let bh = (bottom - top).max(24.0);
 
     if let Ok(border) = WebviewWindowBuilder::new(
         app,
-        BORDER_LABEL,
+        border_label,
         WebviewUrl::App("index.html#/record-border".into()),
     )
     .decorations(false)
@@ -88,26 +90,28 @@ fn spawn_border_and_hud(app: &AppHandle, opts: &StartRecordingOptions) {
     .build()
     {
         let _ = border.set_ignore_cursor_events(true);
-        macos_ext::set_floating_window_style(&border, 1, false);
+        macos_ext::set_recording_overlay_style(&border, 1, false);
+        let _ = border.set_position(LogicalPosition::new(bx, by));
+        let _ = border.set_size(LogicalSize::new(bw, bh));
     }
 
     let hud_w = 286.0;
     let hud_h = 48.0;
-    let center_x = opts.display_bounds.x + opts.region.x + opts.region.width / 2.0 - hud_w / 2.0;
+    let center_x = db.x + opts.region.x + opts.region.width / 2.0 - hud_w / 2.0;
     let hud_x = center_x
-        .max(opts.display_bounds.x + 12.0)
-        .min(opts.display_bounds.x + opts.display_bounds.width - hud_w - 12.0);
-    let mut hud_y = opts.display_bounds.y + opts.region.y + opts.region.height + 12.0;
-    if hud_y + hud_h > opts.display_bounds.y + opts.display_bounds.height - 20.0 {
-        hud_y = opts.display_bounds.y + opts.region.y - hud_h - 12.0;
+        .max(db.x + 12.0)
+        .min(db.x + db.width - hud_w - 12.0);
+    let mut hud_y = db.y + opts.region.y + opts.region.height + 12.0;
+    if hud_y + hud_h > db.y + db.height - 20.0 {
+        hud_y = db.y + opts.region.y - hud_h - 12.0;
     }
-    if hud_y < opts.display_bounds.y + 32.0 {
-        hud_y = opts.display_bounds.y + opts.display_bounds.height - hud_h - 24.0;
+    if hud_y < db.y + 32.0 {
+        hud_y = db.y + db.height - hud_h - 24.0;
     }
 
     if let Ok(hud) = WebviewWindowBuilder::new(
         app,
-        HUD_LABEL,
+        hud_label,
         WebviewUrl::App("index.html#/record-hud".into()),
     )
     .decorations(false)
@@ -121,7 +125,20 @@ fn spawn_border_and_hud(app: &AppHandle, opts: &StartRecordingOptions) {
     .inner_size(hud_w, hud_h)
     .build()
     {
-        macos_ext::set_floating_window_style(&hud, 2, true);
+        macos_ext::set_recording_overlay_style(&hud, 2, true);
+        let _ = hud.set_position(LogicalPosition::new(hud_x, hud_y));
+    }
+}
+
+fn destroy_stale_recording_windows(app: &AppHandle, keep_border: Option<&str>, keep_hud: Option<&str>) {
+    for (label, win) in app.webview_windows() {
+        let is_rec_win = label == BORDER_LABEL
+            || label == HUD_LABEL
+            || label.starts_with("record-border-")
+            || label.starts_with("record-hud-");
+        if is_rec_win && Some(label.as_str()) != keep_border && Some(label.as_str()) != keep_hud {
+            let _ = win.destroy();
+        }
     }
 }
 
@@ -136,22 +153,41 @@ fn windows_has_ffmpeg() -> bool {
         .unwrap_or(false)
 }
 
-pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Result<bool, String> {
+pub async fn start_recording(
+    app: &AppHandle,
+    opts: StartRecordingOptions,
+    deferred_captures: Option<(Vec<String>, Vec<PathBuf>)>,
+) -> Result<bool, String> {
     if is_recording(app) {
         cancel_recording(app);
     }
 
     #[cfg(target_os = "macos")]
-    let helper_bin = resolve_helper_path(app).ok_or_else(|| "macOS 录屏助手缺失".to_string())?;
+    let helper_bin = match resolve_helper_path(app) {
+        Some(p) => p,
+        None => {
+            if let Some((labels, files)) = deferred_captures {
+                crate::windows_mgr::finish_destroy_captures(app, labels, files);
+            }
+            return Err("macOS 录屏助手缺失".to_string());
+        }
+    };
 
     #[cfg(target_os = "windows")]
     let use_ffmpeg = windows_has_ffmpeg() && opts.format != "gif";
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    return Err("当前平台暂不支持录屏".into());
+    {
+        if let Some((labels, files)) = deferred_captures {
+            crate::windows_mgr::finish_destroy_captures(app, labels, files);
+        }
+        return Err("当前平台暂不支持录屏".into());
+    }
 
     let state = app.state::<SharedState>();
     let rec_id = generate_id("rec");
+    let border_label = format!("record-border-{rec_id}");
+    let hud_label = format!("record-hud-{rec_id}");
     #[cfg(target_os = "windows")]
     let out_ext = if use_ffmpeg { "mp4" } else { "gif" };
     #[cfg(not(target_os = "windows"))]
@@ -190,6 +226,8 @@ pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Re
             child: None,
             options: opts.clone(),
             record_id: rec_id.clone(),
+            border_label: border_label.clone(),
+            hud_label: hud_label.clone(),
             temp_mp4_path: mp4_path.clone(),
             live_state: live,
             accumulated_ms: 0,
@@ -199,23 +237,43 @@ pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Re
         });
     }
 
-    spawn_border_and_hud(app, &opts);
+    // Spawn new border & HUD BEFORE destroying hidden capture overlays so macOS
+    // cannot reuse a closing NSWindow heap address for `border_label`.
+    spawn_border_and_hud(app, &opts, &border_label, &hud_label);
+    if let Some((labels, files)) = deferred_captures {
+        crate::windows_mgr::finish_destroy_captures(app, labels, files);
+    }
+    destroy_stale_recording_windows(app, Some(&border_label), Some(&hud_label));
     emit_recording_state(app, true);
 
     if opts.countdown_sec > 0 {
+        // Give the freshly created border WebView a brief moment to paint its first frame
+        // so the full 3 -> 2 -> 1 countdown is crisp and never skips "3".
+        std::thread::sleep(Duration::from_millis(120));
         for rem in (1..=opts.countdown_sec).rev() {
             {
                 let mut g = state.lock().unwrap();
                 let Some(ref mut r) = g.recording else {
                     return Ok(false);
                 };
-                if r.cancelling {
+                if r.cancelling || r.record_id != rec_id {
                     return Ok(false);
                 }
                 r.live_state.countdown_remaining = Some(rem);
             }
             emit_recording_state(app, false);
-            std::thread::sleep(Duration::from_secs(1));
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(100));
+                let g = state.lock().unwrap();
+                let cancelled = g
+                    .recording
+                    .as_ref()
+                    .map(|r| r.cancelling || r.record_id != rec_id)
+                    .unwrap_or(true);
+                if cancelled {
+                    return Ok(false);
+                }
+            }
         }
     }
 
@@ -526,7 +584,15 @@ pub fn toggle_pause_resume(app: &AppHandle) {
 }
 
 pub fn move_hud_by(app: &AppHandle, dx: f64, dy: f64) {
-    if let Some(hud) = app.get_webview_window(HUD_LABEL) {
+    let hud_label = app
+        .state::<SharedState>()
+        .lock()
+        .unwrap()
+        .recording
+        .as_ref()
+        .map(|r| r.hud_label.clone())
+        .unwrap_or_else(|| HUD_LABEL.to_string());
+    if let Some(hud) = app.get_webview_window(&hud_label) {
         if let (Ok(pos), Ok(scale)) = (hud.outer_position(), hud.scale_factor()) {
             let lx = (pos.x as f64) / scale + dx;
             let ly = (pos.y as f64) / scale + dy;
@@ -538,7 +604,7 @@ pub fn move_hud_by(app: &AppHandle, dx: f64, dy: f64) {
 pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     let state = app.state::<SharedState>();
 
-    let (is_countdown, rec_id, opts, mp4_path, mut child_opt, fallback_ms) = {
+    let (is_countdown, rec_id, border_label, hud_label, opts, mp4_path, mut child_opt, fallback_ms) = {
         let mut g = state.lock().unwrap();
         let Some(ref mut r) = g.recording else {
             return None;
@@ -557,6 +623,8 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         (
             false,
             r.record_id.clone(),
+            r.border_label.clone(),
+            r.hud_label.clone(),
             r.options.clone(),
             r.temp_mp4_path.clone(),
             r.child.take(),
@@ -567,8 +635,8 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
 
     emit_recording_state(app, true);
 
-    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
-        let _ = w.destroy();
+    if let Some(w) = app.get_webview_window(&border_label) {
+        let _ = w.hide();
     }
 
     // Tell helper/ffmpeg to finalize cleanly and wait for exit
@@ -636,12 +704,18 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         meta
     };
 
-    if let Some(w) = app.get_webview_window(HUD_LABEL) {
-        let _ = w.destroy();
+    if let Some(w) = app.get_webview_window(&hud_label) {
+        let _ = w.hide();
     }
     emit_recording_state(app, true);
 
     if !mp4_path.exists() {
+        if let Some(w) = app.get_webview_window(&border_label) {
+            let _ = w.destroy();
+        }
+        if let Some(w) = app.get_webview_window(&hud_label) {
+            let _ = w.destroy();
+        }
         return None;
     }
 
@@ -687,6 +761,12 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         final_size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
     }
     if final_size == 0 {
+        if let Some(w) = app.get_webview_window(&border_label) {
+            let _ = w.destroy();
+        }
+        if let Some(w) = app.get_webview_window(&hud_label) {
+            let _ = w.destroy();
+        }
         return None;
     }
 
@@ -738,6 +818,12 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     };
 
     open_preview_window(app, result.clone());
+    if let Some(w) = app.get_webview_window(&border_label) {
+        let _ = w.destroy();
+    }
+    if let Some(w) = app.get_webview_window(&hud_label) {
+        let _ = w.destroy();
+    }
     Some(result)
 }
 
@@ -778,12 +864,7 @@ pub fn cancel_recording(app: &AppHandle) {
         }
     }
 
-    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
-        let _ = w.destroy();
-    }
-    if let Some(w) = app.get_webview_window(HUD_LABEL) {
-        let _ = w.destroy();
-    }
+    destroy_stale_recording_windows(app, None, None);
     emit_recording_state(app, true);
 }
 

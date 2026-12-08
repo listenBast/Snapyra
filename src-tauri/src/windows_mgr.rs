@@ -136,22 +136,56 @@ pub fn open_dashboard(app: &AppHandle) {
         let _ = win.set_focus();
         macos_ext::activate_app_steal_focus(app);
         let app_c = app.clone();
-        win.on_window_event(move |ev| {
-            if let tauri::WindowEvent::Destroyed = ev {
+        win.on_window_event(move |ev| match ev {
+            tauri::WindowEvent::CloseRequested { .. } => {
+                let close_behavior = app_c
+                    .state::<SharedState>()
+                    .lock()
+                    .unwrap()
+                    .settings
+                    .close_behavior
+                    .clone();
+                if close_behavior == "quit" {
+                    crate::recording::cancel_recording(&app_c);
+                    crate::scroll_capture::cancel_scroll_capture(&app_c);
+                    app_c.exit(0);
+                }
+            }
+            tauri::WindowEvent::Destroyed => {
                 sync_dock_visibility(&app_c);
             }
+            _ => {}
         });
     }
 }
 
-pub fn close_all_captures(app: &AppHandle) {
+/// Immediately hides all active capture overlay windows (0ms visual dismiss)
+/// and returns `(labels, temp_files)` to be destroyed AFTER any replacement
+/// floating windows (`record-border`, `record-hud`, `pin-*`, `scroll-*`) have
+/// been created.
+///
+/// On macOS, `tao` identifies windows by the raw `NSWindow` pointer address.
+/// Destroying an overlay immediately before creating a new window lets libmalloc
+/// reuse the freed `NSWindow` address, causing the old window's queued
+/// `TaoWindowEvent::Destroyed` to evict the brand-new window.
+pub fn take_and_hide_captures(app: &AppHandle) -> (Vec<String>, Vec<PathBuf>) {
     let state = app.state::<SharedState>();
     let (labels, old_files) = {
         let mut g = state.lock().unwrap();
         g.capture_sessions.clear();
+        g.capture_primary_label = None;
         let files: Vec<PathBuf> = g.capture_files.drain().map(|(_, p)| p).collect();
         (std::mem::take(&mut g.capture_labels), files)
     };
+    for label in &labels {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.hide();
+        }
+    }
+    (labels, old_files)
+}
+
+pub fn finish_destroy_captures(app: &AppHandle, labels: Vec<String>, old_files: Vec<PathBuf>) {
     for label in labels {
         if let Some(w) = app.get_webview_window(&label) {
             let _ = w.destroy();
@@ -160,6 +194,11 @@ pub fn close_all_captures(app: &AppHandle) {
     for p in old_files {
         let _ = fs::remove_file(p);
     }
+}
+
+pub fn close_all_captures(app: &AppHandle) {
+    let (labels, old_files) = take_and_hide_captures(app);
+    finish_destroy_captures(app, labels, old_files);
 }
 
 pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) -> Result<bool, String> {
@@ -312,6 +351,8 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         let url = format!("index.html#/capture?sessionId={session_id}&displayId={display_id}");
         if let Ok(win) = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
             .decorations(false)
+            .transparent(true)
+            .visible(false)
             .resizable(false)
             .shadow(false)
             .always_on_top(true)
@@ -327,14 +368,43 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         }
     }
 
-    if let Some(p_label) = primary_label {
-        macos_ext::activate_app_steal_focus(app);
-        if let Some(w) = app.get_webview_window(&p_label) {
-            let _ = w.set_focus();
-        }
+    {
+        let mut g = state.lock().unwrap();
+        g.capture_primary_label = primary_label.clone();
     }
 
+    // Safety fallback: if any capture overlay hasn't self-revealed after painting within 350ms,
+    // reveal all capture overlays cleanly so the user is never left waiting.
+    let app_fb = app.clone();
+    let expected_labels: Vec<String> = state.lock().unwrap().capture_labels.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        for lbl in expected_labels {
+            if let Some(w) = app_fb.get_webview_window(&lbl) {
+                if !w.is_visible().unwrap_or(true) {
+                    reveal_capture_overlay(&app_fb, &w);
+                }
+            }
+        }
+    });
+
     Ok(true)
+}
+
+pub fn reveal_capture_overlay(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let is_primary = app
+        .state::<SharedState>()
+        .lock()
+        .unwrap()
+        .capture_primary_label
+        .as_deref()
+        == Some(window.label());
+    macos_ext::set_overlay_window_style(window);
+    let _ = window.show();
+    if is_primary {
+        macos_ext::activate_app_steal_focus(app);
+        let _ = window.set_focus();
+    }
 }
 
 pub fn create_image_pin(

@@ -20,8 +20,9 @@ use crate::types::{
 };
 use crate::windows_mgr::{
     apply_autostart, apply_theme, close_all_captures, create_image_pin, create_pin_from_clipboard,
-    maybe_auto_save_image, open_dashboard, register_all_shortcuts, resolve_theme,
-    show_pin_context_menu, start_capture, sync_dock_visibility, toggle_all_pins,
+    finish_destroy_captures, maybe_auto_save_image, open_dashboard, register_all_shortcuts,
+    resolve_theme, reveal_capture_overlay, show_pin_context_menu, start_capture,
+    sync_dock_visibility, take_and_hide_captures, toggle_all_pins,
 };
 
 // ---------------- Capture ----------------
@@ -148,7 +149,7 @@ pub fn capture_complete_pin(
 ) -> Result<PinCreatedResponse, String> {
     let bytes = data_url_to_bytes(&payload.image_data_url)?;
     let settings = state.lock().unwrap().settings.clone();
-    close_all_captures(&app);
+    let (cap_labels, cap_files) = take_and_hide_captures(&app);
 
     if settings.play_sound {
         play_shutter_sound();
@@ -175,6 +176,7 @@ pub fn capture_complete_pin(
         Some(payload.screen_y),
         payload.source_app,
     );
+    finish_destroy_captures(&app, cap_labels, cap_files);
     Ok(PinCreatedResponse { pin_id })
 }
 
@@ -201,6 +203,11 @@ pub fn capture_open_url(url: String) -> bool {
 }
 
 #[tauri::command]
+pub fn capture_overlay_ready(app: AppHandle, window: tauri::WebviewWindow) {
+    reveal_capture_overlay(&app, &window);
+}
+
+#[tauri::command]
 pub fn capture_cancel(app: AppHandle) -> bool {
     close_all_captures(&app);
     true
@@ -210,8 +217,8 @@ pub fn capture_cancel(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub async fn record_start(app: AppHandle, opts: StartRecordingOptions) -> Result<bool, String> {
-    close_all_captures(&app);
-    crate::recording::start_recording(&app, opts).await
+    let (cap_labels, cap_files) = take_and_hide_captures(&app);
+    crate::recording::start_recording(&app, opts, Some((cap_labels, cap_files))).await
 }
 
 #[tauri::command]
@@ -259,9 +266,11 @@ pub async fn scroll_start(
     app: AppHandle,
     opts: StartScrollCaptureOptions,
 ) -> Result<bool, String> {
-    close_all_captures(&app);
+    let (cap_labels, cap_files) = take_and_hide_captures(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        crate::scroll_capture::start_scroll_capture(&app, opts)
+        let res = crate::scroll_capture::start_scroll_capture(&app, opts);
+        finish_destroy_captures(&app, cap_labels, cap_files);
+        res
     })
     .await
     .map_err(|e| e.to_string())?

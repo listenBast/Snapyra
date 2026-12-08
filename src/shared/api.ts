@@ -19,6 +19,7 @@ export interface SnapAuraAPI {
   // Capture
   startCapture: (mode?: CaptureMode, hideDashboard?: boolean) => Promise<boolean>;
   getCaptureSession: (sessionId: string, displayId: number) => Promise<CaptureSessionPayload | null>;
+  notifyCaptureReady: () => void;
   completeCaptureCopy: (payload: {
     imageDataUrl: string;
     scaleFactor: number;

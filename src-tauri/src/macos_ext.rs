@@ -40,6 +40,7 @@ mod inner {
                 let behavior: usize = CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY | STATIONARY;
                 let _: () = msg_send![ns_win, setCollectionBehavior: behavior];
                 let _: () = msg_send![ns_win, setHasShadow: Bool::NO];
+                let _: () = msg_send![ns_win, setHidesOnDeactivate: Bool::NO];
             }
         });
     }
@@ -54,6 +55,24 @@ mod inner {
                 let behavior: usize = CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY;
                 let _: () = msg_send![ns_win, setCollectionBehavior: behavior];
                 let _: () = msg_send![ns_win, setHasShadow: Bool::new(has_shadow)];
+                let _: () = msg_send![ns_win, setHidesOnDeactivate: Bool::NO];
+                let _: () = msg_send![ns_win, orderFrontRegardless];
+            }
+        });
+    }
+
+    pub fn set_recording_overlay_style(window: &WebviewWindow, level_offset: isize, has_shadow: bool) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || unsafe {
+            if let Some(ns_win) = get_ns_window(&w) {
+                // NSStatusWindowLevel = 25: floats cleanly above Menu Bar, Dock, normal & floating windows
+                let level: isize = 25 + level_offset;
+                let _: () = msg_send![ns_win, setLevel: level];
+                let behavior: usize = CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY | STATIONARY;
+                let _: () = msg_send![ns_win, setCollectionBehavior: behavior];
+                let _: () = msg_send![ns_win, setHasShadow: Bool::new(has_shadow)];
+                let _: () = msg_send![ns_win, setHidesOnDeactivate: Bool::NO];
+                let _: () = msg_send![ns_win, orderFrontRegardless];
             }
         });
     }
@@ -184,6 +203,7 @@ mod inner {
 
     pub fn set_overlay_window_style(_window: &WebviewWindow) {}
     pub fn set_floating_window_style(_window: &WebviewWindow, _level_offset: isize, _has_shadow: bool) {}
+    pub fn set_recording_overlay_style(_window: &WebviewWindow, _level_offset: isize, _has_shadow: bool) {}
     pub fn set_window_opacity(_window: &WebviewWindow, _alpha: f64) {}
     pub fn set_window_shadow(_window: &WebviewWindow, _has_shadow: bool) {}
     pub fn activate_app_steal_focus(_app: &AppHandle) {}

@@ -4,10 +4,12 @@ use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::macos_ext;
-use crate::platform::{capture_region_to_file, copy_image_bytes_to_clipboard, play_shutter_sound};
+use crate::platform::{
+    capture_region_to_file, copy_image_bytes_to_clipboard, generate_id, play_shutter_sound,
+};
 use crate::state::{emit_history_updated, SharedState};
 use crate::types::{Rect, ScrollCaptureLiveState, StartScrollCaptureOptions};
 use crate::windows_mgr::{create_image_pin, maybe_auto_save_image};
@@ -19,6 +21,8 @@ const MAX_STITCH_HEIGHT: u32 = 20_000;
 pub struct ActiveScrollSession {
     pub stop_flag: Arc<AtomicBool>,
     pub options: StartScrollCaptureOptions,
+    pub border_label: String,
+    pub hud_label: String,
     pub stitched: Arc<Mutex<Option<RgbaImage>>>,
     pub live_state: ScrollCaptureLiveState,
 }
@@ -203,23 +207,26 @@ pub fn stitch_append(canvas: &RgbaImage, curr: &RgbaImage, dy: u32, sticky_botto
     out
 }
 
-fn spawn_scroll_overlays(app: &AppHandle, opts: &StartScrollCaptureOptions) {
-    if let Some(w) = app.get_webview_window(SCROLL_BORDER_LABEL) {
-        let _ = w.destroy();
-    }
-    if let Some(w) = app.get_webview_window(SCROLL_HUD_LABEL) {
-        let _ = w.destroy();
-    }
-
+fn spawn_scroll_overlays(
+    app: &AppHandle,
+    opts: &StartScrollCaptureOptions,
+    border_label: &str,
+    hud_label: &str,
+) {
+    let db = &opts.display_bounds;
     let pad = 4.0;
-    let bx = opts.display_bounds.x + opts.region.x - pad;
-    let by = opts.display_bounds.y + opts.region.y - pad;
-    let bw = (opts.region.width + pad * 2.0).max(24.0);
-    let bh = (opts.region.height + pad * 2.0).max(24.0);
+    let left = (db.x + opts.region.x - pad).max(db.x);
+    let top = (db.y + opts.region.y - pad).max(db.y);
+    let right = (db.x + opts.region.x + opts.region.width + pad).min(db.x + db.width);
+    let bottom = (db.y + opts.region.y + opts.region.height + pad).min(db.y + db.height);
+    let bx = left;
+    let by = top;
+    let bw = (right - left).max(24.0);
+    let bh = (bottom - top).max(24.0);
 
     if let Ok(border) = WebviewWindowBuilder::new(
         app,
-        SCROLL_BORDER_LABEL,
+        border_label,
         WebviewUrl::App("index.html#/record-border?mode=scroll".into()),
     )
     .decorations(false)
@@ -234,26 +241,28 @@ fn spawn_scroll_overlays(app: &AppHandle, opts: &StartScrollCaptureOptions) {
     .build()
     {
         let _ = border.set_ignore_cursor_events(true);
-        macos_ext::set_floating_window_style(&border, 1, false);
+        macos_ext::set_recording_overlay_style(&border, 1, false);
+        let _ = border.set_position(LogicalPosition::new(bx, by));
+        let _ = border.set_size(LogicalSize::new(bw, bh));
     }
 
     let hud_w = 340.0;
     let hud_h = 48.0;
-    let center_x = opts.display_bounds.x + opts.region.x + opts.region.width / 2.0 - hud_w / 2.0;
+    let center_x = db.x + opts.region.x + opts.region.width / 2.0 - hud_w / 2.0;
     let hud_x = center_x
-        .max(opts.display_bounds.x + 12.0)
-        .min(opts.display_bounds.x + opts.display_bounds.width - hud_w - 12.0);
-    let mut hud_y = opts.display_bounds.y + opts.region.y + opts.region.height + 12.0;
-    if hud_y + hud_h > opts.display_bounds.y + opts.display_bounds.height - 20.0 {
-        hud_y = opts.display_bounds.y + opts.region.y - hud_h - 12.0;
+        .max(db.x + 12.0)
+        .min(db.x + db.width - hud_w - 12.0);
+    let mut hud_y = db.y + opts.region.y + opts.region.height + 12.0;
+    if hud_y + hud_h > db.y + db.height - 20.0 {
+        hud_y = db.y + opts.region.y - hud_h - 12.0;
     }
-    if hud_y < opts.display_bounds.y + 32.0 {
-        hud_y = opts.display_bounds.y + opts.display_bounds.height - hud_h - 24.0;
+    if hud_y < db.y + 32.0 {
+        hud_y = db.y + db.height - hud_h - 24.0;
     }
 
     if let Ok(hud) = WebviewWindowBuilder::new(
         app,
-        SCROLL_HUD_LABEL,
+        hud_label,
         WebviewUrl::App("index.html#/scroll-hud".into()),
     )
     .decorations(false)
@@ -267,7 +276,20 @@ fn spawn_scroll_overlays(app: &AppHandle, opts: &StartScrollCaptureOptions) {
     .inner_size(hud_w, hud_h)
     .build()
     {
-        macos_ext::set_floating_window_style(&hud, 2, true);
+        macos_ext::set_recording_overlay_style(&hud, 2, true);
+        let _ = hud.set_position(LogicalPosition::new(hud_x, hud_y));
+    }
+}
+
+fn destroy_stale_scroll_windows(app: &AppHandle, keep_border: Option<&str>, keep_hud: Option<&str>) {
+    for (label, win) in app.webview_windows() {
+        let is_scroll_win = label == SCROLL_BORDER_LABEL
+            || label == SCROLL_HUD_LABEL
+            || label.starts_with("scroll-border-")
+            || label.starts_with("scroll-hud-");
+        if is_scroll_win && Some(label.as_str()) != keep_border && Some(label.as_str()) != keep_hud {
+            let _ = win.destroy();
+        }
     }
 }
 
@@ -296,6 +318,9 @@ pub fn start_scroll_capture(app: &AppHandle, opts: StartScrollCaptureOptions) ->
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stitched = Arc::new(Mutex::new(Some(first_img.clone())));
+    let scroll_id = generate_id("scr");
+    let border_label = format!("scroll-border-{scroll_id}");
+    let hud_label = format!("scroll-hud-{scroll_id}");
 
     let live = ScrollCaptureLiveState {
         status: "capturing".into(),
@@ -310,12 +335,15 @@ pub fn start_scroll_capture(app: &AppHandle, opts: StartScrollCaptureOptions) ->
         g.scroll_capture = Some(ActiveScrollSession {
             stop_flag: stop_flag.clone(),
             options: opts.clone(),
+            border_label: border_label.clone(),
+            hud_label: hud_label.clone(),
             stitched: stitched.clone(),
             live_state: live,
         });
     }
 
-    spawn_scroll_overlays(app, &opts);
+    spawn_scroll_overlays(app, &opts, &border_label, &hud_label);
+    destroy_stale_scroll_windows(app, Some(&border_label), Some(&hud_label));
     emit_scroll_state(app);
 
     let app_bg = app.clone();
@@ -383,7 +411,15 @@ pub fn is_scroll_capturing(app: &AppHandle) -> bool {
 }
 
 pub fn move_scroll_hud_by(app: &AppHandle, dx: f64, dy: f64) {
-    if let Some(hud) = app.get_webview_window(SCROLL_HUD_LABEL) {
+    let hud_label = app
+        .state::<SharedState>()
+        .lock()
+        .unwrap()
+        .scroll_capture
+        .as_ref()
+        .map(|s| s.hud_label.clone())
+        .unwrap_or_else(|| SCROLL_HUD_LABEL.to_string());
+    if let Some(hud) = app.get_webview_window(&hud_label) {
         if let (Ok(pos), Ok(scale)) = (hud.outer_position(), hud.scale_factor()) {
             let lx = (pos.x as f64) / scale + dx;
             let ly = (pos.y as f64) / scale + dy;
@@ -403,16 +439,17 @@ pub fn finish_scroll_capture(app: &AppHandle, action: &str) -> Result<bool, Stri
     };
 
     sess.stop_flag.store(true, Ordering::Relaxed);
-    if let Some(w) = app.get_webview_window(SCROLL_BORDER_LABEL) {
-        let _ = w.destroy();
+    if let Some(w) = app.get_webview_window(&sess.border_label) {
+        let _ = w.hide();
     }
-    if let Some(w) = app.get_webview_window(SCROLL_HUD_LABEL) {
-        let _ = w.destroy();
+    if let Some(w) = app.get_webview_window(&sess.hud_label) {
+        let _ = w.hide();
     }
     emit_scroll_state(app);
 
     let img_opt = sess.stitched.lock().unwrap().take();
     let Some(final_img) = img_opt else {
+        destroy_stale_scroll_windows(app, None, None);
         return Ok(false);
     };
 
@@ -459,6 +496,7 @@ pub fn finish_scroll_capture(app: &AppHandle, action: &str) -> Result<bool, Stri
             settings.retina_export,
         );
     }
+    destroy_stale_scroll_windows(app, None, None);
 
     Ok(true)
 }
@@ -472,12 +510,7 @@ pub fn cancel_scroll_capture(app: &AppHandle) {
     if let Some(sess) = taken {
         sess.stop_flag.store(true, Ordering::Relaxed);
     }
-    if let Some(w) = app.get_webview_window(SCROLL_BORDER_LABEL) {
-        let _ = w.destroy();
-    }
-    if let Some(w) = app.get_webview_window(SCROLL_HUD_LABEL) {
-        let _ = w.destroy();
-    }
+    destroy_stale_scroll_windows(app, None, None);
     emit_scroll_state(app);
 }
 

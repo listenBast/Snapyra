@@ -264,6 +264,7 @@ export interface AppSettings {
   launchAtLogin: boolean;
   startSilentInTray: boolean;
   hideDockWhenClosed: boolean;
+  closeBehavior: 'tray' | 'quit';
   recordDefaultFps: 15 | 30 | 60;
   recordDefaultAudio: RecordAudioMode;
   recordShowCursor: boolean;

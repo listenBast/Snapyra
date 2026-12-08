@@ -60,6 +60,7 @@ export const CaptureOverlay: React.FC = () => {
   const pixelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRevealedRef = useRef(false);
 
   const [cursor, setCursor] = useState<{ x: number; y: number }>({ x: -1000, y: -1000 });
   const [cursorColor, setCursorColor] = useState<ParsedColor>(formatColor(0, 0, 0));
@@ -132,6 +133,12 @@ export const CaptureOverlay: React.FC = () => {
         }
         pixelCanvasRef.current = pCanvas;
       };
+      img.onerror = () => {
+        if (!overlayRevealedRef.current) {
+          overlayRevealedRef.current = true;
+          window.snapaura.notifyCaptureReady();
+        }
+      };
       img.src = payload.imageDataUrl;
     });
   }, [sessionId, displayId]);
@@ -184,6 +191,13 @@ export const CaptureOverlay: React.FC = () => {
       );
     }
     ctx.restore();
+
+    if (!overlayRevealedRef.current) {
+      overlayRevealedRef.current = true;
+      window.setTimeout(() => {
+        window.snapaura.notifyCaptureReady();
+      }, 16);
+    }
   }, [imageEl, session, viewW, viewH, selection, hoveredWindow, overlayMode]);
 
   // Update pixel magnifier loupe & sampled pixel color
@@ -860,7 +874,7 @@ export const CaptureOverlay: React.FC = () => {
       <canvas ref={bgCanvasRef} className="block w-full h-full" />
 
       {/* Unified Top Mode Switcher: Screenshot <-> Record */}
-      {session && (
+      {session && imageEl && (
         <div
           className="fixed top-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5"
           onPointerDown={(e) => e.stopPropagation()}
