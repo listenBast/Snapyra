@@ -61,12 +61,12 @@ jobs:
           merge-multiple: true
 
       - name: List release files
-        run: ls -lh release-artifacts/
+        run: find release-artifacts -type f -exec ls -lh {} +
 
       - name: Publish GitHub Release with macOS & Windows installers
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release-artifacts/*.dmg
-            release-artifacts/*.exe
+            release-artifacts/**/*.dmg
+            release-artifacts/**/*.exe
           generate_release_notes: true
