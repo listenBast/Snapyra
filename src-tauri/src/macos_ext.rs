@@ -602,7 +602,7 @@ mod inner {
         n > 0 && String::from_utf8_lossy(&buf[..n as usize]).contains(needle)
     }
 
-    /// Releases WebKit's shared helper processes once SnapAura has no WebView left
+    /// Releases WebKit's shared helper processes once Snapyra has no WebView left
     /// (after the dashboard / capture overlay / previews are all closed). WebKit keeps the
     /// GPU process (~18-60 MB, holding cached IOSurfaces) and the Networking process (~5 MB)
     /// alive indefinitely otherwise. Both are relaunched transparently on next use.

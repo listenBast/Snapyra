@@ -1,5 +1,4 @@
 use image::{ImageFormat, RgbaImage};
-use std::fs;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,7 +7,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUr
 
 use crate::macos_ext;
 use crate::platform::{
-    apply_low_memory_webview_flags, capture_region_to_file, copy_image_bytes_to_clipboard,
+    apply_low_memory_webview_flags, capture_region_rgba, copy_image_bytes_to_clipboard,
     generate_id, play_shutter_sound,
 };
 use crate::state::{emit_history_updated, SharedState};
@@ -331,11 +330,7 @@ pub fn start_scroll_capture(app: &AppHandle, opts: StartScrollCaptureOptions) ->
 
     // Wait briefly so capture overlay is completely closed before grabbing frame 0
     std::thread::sleep(Duration::from_millis(80));
-    let first_tmp = capture_region_to_file(&abs_region, opts.scale_factor)?;
-    let first_img = image::open(&first_tmp)
-        .map_err(|e| format!("读取首帧失败: {e}"))?
-        .to_rgba8();
-    let _ = fs::remove_file(&first_tmp);
+    let first_img = capture_region_rgba(&abs_region, opts.scale_factor)?;
 
     let init_w = first_img.width();
     let init_h = first_img.height();
@@ -379,12 +374,7 @@ pub fn start_scroll_capture(app: &AppHandle, opts: StartScrollCaptureOptions) ->
             if stop_flag.load(Ordering::Relaxed) {
                 break;
             }
-            let Ok(tmp) = capture_region_to_file(&abs_region, scale) else {
-                continue;
-            };
-            let decoded = image::open(&tmp).ok().map(|i| i.to_rgba8());
-            let _ = fs::remove_file(&tmp);
-            let Some(curr_frame) = decoded else {
+            let Ok(curr_frame) = capture_region_rgba(&abs_region, scale) else {
                 continue;
             };
 

@@ -2,7 +2,7 @@
   "bundle": {
     "targets": ["app"],
     "resources": {
-      "../resources/bin/snapaura-helper": "bin/snapaura-helper",
+      "../resources/bin/snapyra-helper": "bin/snapyra-helper",
       "icons/trayTemplate.png": "trayTemplate.png",
       "icons/icon.png": "icon.png"
     }

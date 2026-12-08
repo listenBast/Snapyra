@@ -12,13 +12,31 @@ if (process.platform !== 'darwin') {
   process.exit(0);
 }
 
+function getArg(flag) {
+  const idx = process.argv.indexOf(flag);
+  return idx !== -1 && process.argv[idx + 1] ? process.argv[idx + 1] : null;
+}
+
+const targetTriple = getArg('--target') || process.env.SNAPYRA_TARGET_TRIPLE || '';
+const dmgArch =
+  targetTriple.includes('x86_64') || process.env.SNAPYRA_TARGET_ARCH === 'x86_64'
+    ? 'x64'
+    : targetTriple.includes('aarch64') || process.env.SNAPYRA_TARGET_ARCH === 'arm64'
+      ? 'arm64'
+      : process.arch === 'x64'
+        ? 'x64'
+        : 'arm64';
+
 const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf-8'));
-const appVersion = pkg.version || '1.0.0';
-const appBundle = path.resolve(rootDir, 'src-tauri/target/release/bundle/macos/SnapAura.app');
-const helperBin = path.join(appBundle, 'Contents/Resources/bin/snapaura-helper');
+const appVersion = pkg.version || '1.2.0';
+const bundleRoot = targetTriple
+  ? path.resolve(rootDir, 'src-tauri/target', targetTriple, 'release/bundle/macos')
+  : path.resolve(rootDir, 'src-tauri/target/release/bundle/macos');
+const appBundle = path.join(bundleRoot, 'Snapyra.app');
+const helperBin = path.join(appBundle, 'Contents/Resources/bin/snapyra-helper');
 const entitlements = path.resolve(rootDir, 'build/entitlements.mac.plist');
 const outDir = path.resolve(rootDir, 'release-tauri');
-const outDmg = path.resolve(outDir, `SnapAura-${appVersion}-arm64.dmg`);
+const outDmg = path.resolve(outDir, `Snapyra-${appVersion}-${dmgArch}.dmg`);
 
 if (!fs.existsSync(appBundle)) {
   console.error('[tauri-dmg] Missing Tauri app bundle:', appBundle);
@@ -64,22 +82,22 @@ if (fs.existsSync(entitlements)) {
   appSignArgs.push('--entitlements', entitlements);
 }
 if (identity === '-') {
-  appSignArgs.push('--identifier', 'com.snapaura.desktop');
+  appSignArgs.push('--identifier', 'com.snapyra.desktop');
 }
 appSignArgs.push('--sign', identity, appBundle);
 execFileSync('codesign', appSignArgs, { stdio: 'inherit' });
-console.log('[tauri-sign] Signed SnapAura.app successfully.');
+console.log(`[tauri-sign] Signed Snapyra.app (${dmgArch}) successfully.`);
 
 // 3. Create read-only compressed UDZO DMG without mounting (never hits Spotlight unmount busy errors)
 fs.mkdirSync(outDir, { recursive: true });
-const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'snapaura-tauri-dmg-'));
+const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'snapyra-tauri-dmg-'));
 try {
-  execFileSync('cp', ['-R', appBundle, path.join(staging, 'SnapAura.app')], { stdio: 'inherit' });
+  execFileSync('cp', ['-R', appBundle, path.join(staging, 'Snapyra.app')], { stdio: 'inherit' });
   fs.symlinkSync('/Applications', path.join(staging, 'Applications'));
   if (fs.existsSync(outDmg)) fs.unlinkSync(outDmg);
   execFileSync(
     'hdiutil',
-    ['create', '-volname', 'SnapAura', '-srcfolder', staging, '-ov', '-format', 'UDZO', outDmg],
+    ['create', '-volname', 'Snapyra', '-srcfolder', staging, '-ov', '-format', 'UDZO', outDmg],
     { stdio: 'inherit' }
   );
   console.log('[tauri-dmg] Created:', outDmg);

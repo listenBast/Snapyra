@@ -73,7 +73,7 @@ export const PinWindow: React.FC = () => {
   // Load pin payload & subscribe to state changes + context menu commands
   useEffect(() => {
     if (!pinId) return;
-    window.snapaura.getPinPayload(pinId).then((p) => {
+    window.snapyra.getPinPayload(pinId).then((p) => {
       if (!p) return;
       setPin(p);
       if (p.kind === 'text' && p.textContent) {
@@ -83,11 +83,11 @@ export const PinWindow: React.FC = () => {
       }
     });
 
-    const unsubState = window.snapaura.onPinStateChanged((updated) => {
+    const unsubState = window.snapyra.onPinStateChanged((updated) => {
       setPin(updated);
     });
 
-    const unsubCmd = window.snapaura.onPinMenuCommand((cmd) => {
+    const unsubCmd = window.snapyra.onPinMenuCommand((cmd) => {
       if (cmd === 'toggle-annotate') {
         setAnnotateMode((v) => !v);
       } else if (cmd === 'run-ocr') {
@@ -162,7 +162,7 @@ export const PinWindow: React.FC = () => {
         });
         ctx.restore();
         const dataUrl = out.toDataURL('image/png');
-        await window.snapaura.updatePinImage(pin.id, dataUrl);
+        await window.snapyra.updatePinImage(pin.id, dataUrl);
         flashHud('已保存标注到贴图');
       }
     }
@@ -180,7 +180,7 @@ export const PinWindow: React.FC = () => {
     setOcrError(null);
     setOcrResult(null);
     try {
-      const res = await window.snapaura.runOcr(pin.imageDataUrl);
+      const res = await window.snapyra.runOcr(pin.imageDataUrl);
       setOcrResult(res);
     } catch (err) {
       setOcrError((err as Error).message || 'OCR 识别失败');
@@ -192,13 +192,13 @@ export const PinWindow: React.FC = () => {
   const handleCopyPin = useCallback(async () => {
     if (!pin) return;
     if (pin.kind === 'image' && pin.imageDataUrl) {
-      await window.snapaura.copyPinImage(pin.id);
+      await window.snapyra.copyPinImage(pin.id);
       flashHud('已复制图片');
     } else if (pin.kind === 'text') {
-      await window.snapaura.copyText(noteText, false);
+      await window.snapyra.copyText(noteText, false);
       flashHud('已复制文本');
     } else if (pin.kind === 'color' && pin.colorValue) {
-      await window.snapaura.copyText(pin.colorValue, false);
+      await window.snapyra.copyText(pin.colorValue, false);
       flashHud(`已复制 ${pin.colorValue}`);
     }
   }, [pin, noteText, flashHud]);
@@ -220,7 +220,7 @@ export const PinWindow: React.FC = () => {
     const dy = e.screenY - dragRef.current.screenY;
     if (dx !== 0 || dy !== 0) {
       dragRef.current = { screenX: e.screenX, screenY: e.screenY };
-      window.snapaura.movePinBy(pin.id, dx, dy);
+      window.snapyra.movePinBy(pin.id, dx, dy);
     }
   };
 
@@ -242,7 +242,7 @@ export const PinWindow: React.FC = () => {
 
       if (e.metaKey || e.ctrlKey) {
         const nextOpacity = Math.max(0.15, Math.min(1, Number((pin.opacity + direction * 0.08).toFixed(2))));
-        void window.snapaura.setPinOpacity(pin.id, nextOpacity);
+        void window.snapyra.setPinOpacity(pin.id, nextOpacity);
         flashHud(`透明度 ${Math.round(nextOpacity * 100)}%`);
         return;
       }
@@ -257,7 +257,7 @@ export const PinWindow: React.FC = () => {
       if (pin.thumbnailMode) return;
       const factor = direction > 0 ? 1.08 : 1 / 1.08;
       const nextZoom = Math.max(0.2, Math.min(5, pin.zoom * factor));
-      void window.snapaura.setPinZoom(pin.id, nextZoom);
+      void window.snapyra.setPinZoom(pin.id, nextZoom);
       flashHud(`${Math.round(nextZoom * 100)}%`);
     },
     [pin, annotateMode, ocrOpen, noteFontSize, flashHud]
@@ -278,7 +278,7 @@ export const PinWindow: React.FC = () => {
           setAnnotateMode(false);
           setAnnotations([]);
         } else {
-          void window.snapaura.closePin(pin.id);
+          void window.snapyra.closePin(pin.id);
         }
         return;
       }
@@ -319,21 +319,21 @@ export const PinWindow: React.FC = () => {
           void runOcrOnPin();
         } else if (k === 'r' && pin.kind === 'image') {
           e.preventDefault();
-          void window.snapaura.updatePinState(pin.id, { rotation: (pin.rotation + 90) % 360 });
+          void window.snapyra.updatePinState(pin.id, { rotation: (pin.rotation + 90) % 360 });
           flashHud(`旋转 ${(pin.rotation + 90) % 360}°`);
         } else if (k === 'h' && pin.kind === 'image') {
           e.preventDefault();
-          void window.snapaura.updatePinState(pin.id, { flipX: !pin.flipX });
+          void window.snapyra.updatePinState(pin.id, { flipX: !pin.flipX });
         } else if (k === 'v' && pin.kind === 'image') {
           e.preventDefault();
-          void window.snapaura.updatePinState(pin.id, { flipY: !pin.flipY });
+          void window.snapyra.updatePinState(pin.id, { flipY: !pin.flipY });
         } else if (k === 'x') {
           e.preventDefault();
-          void window.snapaura.togglePinClickThrough(pin.id);
+          void window.snapyra.togglePinClickThrough(pin.id);
           flashHud('已开启鼠标穿透（可在菜单栏解除）');
         } else if (k === '0') {
           e.preventDefault();
-          void window.snapaura.setPinZoom(pin.id, 1);
+          void window.snapyra.setPinZoom(pin.id, 1);
           flashHud('100%');
         }
       }
@@ -355,10 +355,10 @@ export const PinWindow: React.FC = () => {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onDoubleClick={() => void window.snapaura.togglePinThumbnail(pin.id)}
+        onDoubleClick={() => void window.snapyra.togglePinThumbnail(pin.id)}
         onContextMenu={(e) => {
           e.preventDefault();
-          window.snapaura.showPinContextMenu(pin.id);
+          window.snapyra.showPinContextMenu(pin.id);
         }}
         title="双击还原贴图"
       >
@@ -394,10 +394,10 @@ export const PinWindow: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onWheel={handleWheel}
-        onDoubleClick={() => void window.snapaura.togglePinThumbnail(pin.id)}
+        onDoubleClick={() => void window.snapyra.togglePinThumbnail(pin.id)}
         onContextMenu={(e) => {
           e.preventDefault();
-          window.snapaura.showPinContextMenu(pin.id);
+          window.snapyra.showPinContextMenu(pin.id);
         }}
       >
         <div
@@ -413,7 +413,7 @@ export const PinWindow: React.FC = () => {
           </span>
           <button
             type="button"
-            onClick={() => void window.snapaura.closePin(pin.id)}
+            onClick={() => void window.snapyra.closePin(pin.id)}
             className={`p-1 rounded-md cursor-pointer ${
               light ? 'text-slate-900 hover:bg-black/10' : 'text-white hover:bg-white/15'
             }`}
@@ -433,7 +433,7 @@ export const PinWindow: React.FC = () => {
                 key={row.label}
                 type="button"
                 onClick={() => {
-                  void window.snapaura.copyText(row.val, false);
+                  void window.snapyra.copyText(row.val, false);
                   flashHud(`已复制 ${row.val}`);
                 }}
                 className="w-full flex items-center justify-between px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/12 text-slate-800 dark:text-slate-200 cursor-pointer transition"
@@ -461,7 +461,7 @@ export const PinWindow: React.FC = () => {
         onWheel={handleWheel}
         onContextMenu={(e) => {
           e.preventDefault();
-          window.snapaura.showPinContextMenu(pin.id);
+          window.snapyra.showPinContextMenu(pin.id);
         }}
       >
         {/* Drag header */}
@@ -470,7 +470,7 @@ export const PinWindow: React.FC = () => {
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onDoubleClick={() => void window.snapaura.togglePinThumbnail(pin.id)}
+          onDoubleClick={() => void window.snapyra.togglePinThumbnail(pin.id)}
         >
           <span className="text-[11px] font-medium text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400" />
@@ -499,7 +499,7 @@ export const PinWindow: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => void window.snapaura.closePin(pin.id)}
+              onClick={() => void window.snapyra.closePin(pin.id)}
               title="关闭 (Esc)"
               className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 cursor-pointer"
             >
@@ -546,11 +546,11 @@ export const PinWindow: React.FC = () => {
       onPointerUp={handlePointerUp}
       onWheel={handleWheel}
       onDoubleClick={() => {
-        if (!annotateMode) void window.snapaura.togglePinThumbnail(pin.id);
+        if (!annotateMode) void window.snapyra.togglePinThumbnail(pin.id);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        window.snapaura.showPinContextMenu(pin.id);
+        window.snapyra.showPinContextMenu(pin.id);
       }}
     >
       {pin.imageDataUrl && (
@@ -636,7 +636,7 @@ export const PinWindow: React.FC = () => {
               <button
                 type="button"
                 onClick={() =>
-                  void window.snapaura.updatePinState(pin.id, { rotation: (pin.rotation + 90) % 360 })
+                  void window.snapyra.updatePinState(pin.id, { rotation: (pin.rotation + 90) % 360 })
                 }
                 title="旋转 90° (R)"
                 className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
@@ -646,7 +646,7 @@ export const PinWindow: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  void window.snapaura.togglePinClickThrough(pin.id);
+                  void window.snapyra.togglePinClickThrough(pin.id);
                   flashHud('鼠标穿透已开启（可在菜单栏或主面板解除）');
                 }}
                 title="鼠标穿透 (X)"
@@ -658,7 +658,7 @@ export const PinWindow: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => void window.snapaura.closePin(pin.id)}
+            onClick={() => void window.snapyra.closePin(pin.id)}
             title="销毁贴图 (Esc)"
             className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/20 cursor-pointer"
           >
@@ -734,10 +734,10 @@ export const PinWindow: React.FC = () => {
             error={ocrError}
             onClose={() => setOcrOpen(false)}
             onCopy={(text) => {
-              void window.snapaura.copyText(text, false);
+              void window.snapyra.copyText(text, false);
               flashHud('已复制识别文本');
             }}
-            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+            onOpenUrl={(url) => void window.snapyra.openExternalUrl(url)}
           />
         </Suspense>
       )}

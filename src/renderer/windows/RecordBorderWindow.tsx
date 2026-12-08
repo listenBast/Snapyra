@@ -8,10 +8,10 @@ export const RecordBorderWindow: React.FC = () => {
   useEffect(() => {
     if (isScrollMode) return;
     let alive = true;
-    const unsub = window.snapaura.onRecordingStateChanged((next) => {
+    const unsub = window.snapyra.onRecordingStateChanged((next) => {
       if (alive) setState(next);
     });
-    void window.snapaura.getRecordingState().then((cur) => {
+    void window.snapyra.getRecordingState().then((cur) => {
       if (alive && cur) setState(cur);
     });
     return () => {

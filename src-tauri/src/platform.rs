@@ -20,22 +20,22 @@ pub fn resolve_helper_path(app: &AppHandle) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         if let Ok(res_dir) = app.path().resource_dir() {
-            let p1 = res_dir.join("bin").join("snapaura-helper");
+            let p1 = res_dir.join("bin").join("snapyra-helper");
             if p1.exists() {
                 return Some(p1);
             }
-            let p2 = res_dir.join("snapaura-helper");
+            let p2 = res_dir.join("snapyra-helper");
             if p2.exists() {
                 return Some(p2);
             }
         }
         // Dev mode fallback relative to workspace
         if let Ok(cwd) = std::env::current_dir() {
-            let dev1 = cwd.join("resources").join("bin").join("snapaura-helper");
+            let dev1 = cwd.join("resources").join("bin").join("snapyra-helper");
             if dev1.exists() {
                 return Some(dev1);
             }
-            let dev2 = cwd.join("..").join("resources").join("bin").join("snapaura-helper");
+            let dev2 = cwd.join("..").join("resources").join("bin").join("snapyra-helper");
             if dev2.exists() {
                 return Some(dev2);
             }
@@ -94,6 +94,17 @@ pub fn make_thumbnail_data_url(png_bytes: &[u8], max_width: u32) -> (String, u32
     (bytes_to_data_url(png_bytes, "image/png"), 0, 0)
 }
 
+pub fn hidden_command(program: &str) -> Command {
+    #[cfg(target_os = "windows")]
+    {
+        crate::win_native::hidden_command(program)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(program)
+    }
+}
+
 pub fn capture_display_to_file(
     bounds: &Rect,
     scale_factor: f64,
@@ -131,21 +142,13 @@ pub fn capture_display_to_file(
     #[cfg(target_os = "windows")]
     {
         let _ = all_displays_count;
-        let x = (bounds.x * scale_factor).round() as i64;
-        let y = (bounds.y * scale_factor).round() as i64;
+        let x = (bounds.x * scale_factor).round() as i32;
+        let y = (bounds.y * scale_factor).round() as i32;
         let w = (bounds.width * scale_factor).round().max(1.0) as u32;
         let h = (bounds.height * scale_factor).round().max(1.0) as u32;
-        let out_str = tmp.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Add-Type -AssemblyName System.Drawing; $bmp = New-Object System.Drawing.Bitmap({w}, {h}); $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen({x}, {y}, 0, 0, $bmp.Size); $bmp.Save('{out_str}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()"
-        );
-        let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .status()
-            .map_err(|e| format!("Windows screen capture failed: {e}"))?;
-        if !status.success() || !tmp.exists() {
+        if let Err(err) = crate::win_native::capture_rect_to_png(x, y, w, h, &tmp) {
             let _ = fs::remove_file(&tmp);
-            return Err("Windows screen capture failed".into());
+            return Err(format!("Windows screen capture failed: {err}"));
         }
         Ok((filename, tmp, w, h))
     }
@@ -190,21 +193,13 @@ pub fn capture_region_to_file(
     }
     #[cfg(target_os = "windows")]
     {
-        let x = (bounds.x * scale_factor).round() as i64;
-        let y = (bounds.y * scale_factor).round() as i64;
+        let x = (bounds.x * scale_factor).round() as i32;
+        let y = (bounds.y * scale_factor).round() as i32;
         let w = (bounds.width * scale_factor).round().max(16.0) as u32;
         let h = (bounds.height * scale_factor).round().max(16.0) as u32;
-        let out_str = tmp.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Add-Type -AssemblyName System.Drawing; $bmp = New-Object System.Drawing.Bitmap({w}, {h}); $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen({x}, {y}, 0, 0, $bmp.Size); $bmp.Save('{out_str}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()"
-        );
-        let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .status()
-            .map_err(|e| format!("Windows region capture failed: {e}"))?;
-        if !status.success() || !tmp.exists() {
+        if let Err(err) = crate::win_native::capture_rect_to_png(x, y, w, h, &tmp) {
             let _ = fs::remove_file(&tmp);
-            return Err("区域抓屏失败".into());
+            return Err(format!("区域抓屏失败: {err}"));
         }
         Ok(tmp)
     }
@@ -212,6 +207,28 @@ pub fn capture_region_to_file(
     {
         let _ = (bounds, scale_factor, tmp);
         Err("Unsupported platform".into())
+    }
+}
+
+/// Captures a screen region straight into an in-memory `RgbaImage`.
+/// On Windows this uses direct GDI `BitBlt` (~5-15ms, zero disk I/O, zero subprocesses).
+pub fn capture_region_rgba(bounds: &Rect, scale_factor: f64) -> Result<image::RgbaImage, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let x = (bounds.x * scale_factor).round() as i32;
+        let y = (bounds.y * scale_factor).round() as i32;
+        let w = (bounds.width * scale_factor).round().max(16.0) as u32;
+        let h = (bounds.height * scale_factor).round().max(16.0) as u32;
+        crate::win_native::capture_rect_rgba(x, y, w, h)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let tmp = capture_region_to_file(bounds, scale_factor)?;
+        let img = image::open(&tmp)
+            .map_err(|e| format!("读取区域帧失败: {e}"))?
+            .to_rgba8();
+        let _ = fs::remove_file(&tmp);
+        Ok(img)
     }
 }
 
@@ -240,64 +257,23 @@ pub fn list_windows(app: &AppHandle, exclude_pid: u32) -> Vec<DetectedWindow> {
 
     #[cfg(target_os = "windows")]
     {
-        let _ = app;
-        let ps = format!(
-            r#"
-Add-Type @"
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-public class WinEnum {{
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT {{ public int Left, Top, Right, Bottom; }}
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-  public static List<object> List(uint excludePid) {{
-    var list = new List<object>();
-    EnumWindows((hWnd, lParam) => {{
-      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
-      uint pid; GetWindowThreadProcessId(hWnd, out pid);
-      if (excludePid != 0 && pid == excludePid) return true;
-      int len = GetWindowTextLength(hWnd);
-      if (len == 0) return true;
-      var sb = new StringBuilder(len + 1);
-      GetWindowText(hWnd, sb, sb.Capacity);
-      RECT r;
-      if (DwmGetWindowAttribute(hWnd, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) GetWindowRect(hWnd, out r);
-      int w = r.Right - r.Left, h = r.Bottom - r.Top;
-      if (w < 24 || h < 24) return true;
-      list.Add(new {{ id = (long)hWnd.ToInt64(), owner = "", title = sb.ToString(), pid = (long)pid, layer = 0, bounds = new {{ x = (double)r.Left, y = (double)r.Top, width = (double)w, height = (double)h }} }});
-      return true;
-    }}, IntPtr.Zero);
-    return list;
-  }}
-}}
-"@
-[WinEnum]::List({exclude_pid}) | ConvertTo-Json -Depth 4 -Compress
-"#
-        );
-        if let Ok(output) = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .output()
-        {
-            if output.status.success() {
-                if let Ok(list) = serde_json::from_slice::<Vec<DetectedWindow>>(&output.stdout) {
-                    return list;
+        let monitors: Vec<crate::win_native::MonitorMetrics> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let p = m.position();
+                let s = m.size();
+                crate::win_native::MonitorMetrics {
+                    phys_x: p.x,
+                    phys_y: p.y,
+                    phys_w: s.width as i32,
+                    phys_h: s.height as i32,
+                    scale: m.scale_factor(),
                 }
-                if let Ok(one) = serde_json::from_slice::<DetectedWindow>(&output.stdout) {
-                    return vec![one];
-                }
-            }
-        }
-        vec![]
+            })
+            .collect();
+        crate::win_native::list_windows(exclude_pid, &monitors)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -366,7 +342,7 @@ $lines = $res.Lines | ForEach-Object {{ $_.Text }}
 [PSCustomObject]@{{ text = ($lines -join "`n") }} | ConvertTo-Json -Compress
 "#
         );
-        let out = Command::new("powershell.exe")
+        let out = hidden_command("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
             .output()
             .map_err(|e| format!("Windows OCR failed: {e}"))?;
@@ -423,9 +399,7 @@ pub fn open_privacy_settings() {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "ms-settings:privacy"])
-            .spawn();
+        let _ = crate::win_native::open_with_shell("ms-settings:privacy");
     }
 }
 
@@ -439,7 +413,7 @@ pub fn open_external_url(url: &str) -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd").args(["/C", "start", "", url]).spawn().is_ok()
+        crate::win_native::open_with_shell(url)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -485,17 +459,7 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        let escaped = text.replace('\'', "''");
-        Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("Set-Clipboard -Value '{escaped}'"),
-            ])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        crate::win_native::copy_text_to_clipboard(text)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -528,11 +492,10 @@ pub fn copy_image_bytes_to_clipboard(
         png_bytes.to_vec()
     };
 
-    let tmp = std::env::temp_dir().join(format!("{}.png", generate_id("clip")));
-    fs::write(&tmp, &final_bytes).map_err(|e| e.to_string())?;
-
     #[cfg(target_os = "macos")]
     {
+        let tmp = std::env::temp_dir().join(format!("{}.png", generate_id("clip")));
+        fs::write(&tmp, &final_bytes).map_err(|e| e.to_string())?;
         let helper = resolve_helper_path(app).ok_or("macOS helper not found")?;
         let status = Command::new(helper)
             .args(["copy-image", &tmp.to_string_lossy()])
@@ -549,25 +512,12 @@ pub fn copy_image_bytes_to_clipboard(
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        let escaped = tmp.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile('{escaped}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
-        );
-        let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .status()
-            .map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&tmp);
-        if status.success() {
-            Ok(())
-        } else {
-            Err("Failed to copy image to clipboard".into())
-        }
+        crate::win_native::copy_image_png_to_clipboard(&final_bytes)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (app, fs::remove_file(&tmp));
+        let _ = (app, final_bytes);
         Err("Unsupported platform".into())
     }
 }
@@ -606,51 +556,7 @@ pub fn read_clipboard(app: &AppHandle) -> ClipboardContent {
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        let ps = r#"
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
-  $img = [System.Windows.Forms.Clipboard]::GetImage()
-  $ms = New-Object System.IO.MemoryStream
-  $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-  $b64 = [Convert]::ToBase64String($ms.ToArray())
-  $res = [PSCustomObject]@{
-    kind = 'image'
-    imageDataUrl = ('data:image/png;base64,' + $b64)
-    width = $img.Width
-    height = $img.Height
-  }
-  $ms.Dispose()
-  $img.Dispose()
-  $res | ConvertTo-Json -Compress
-} elseif ([System.Windows.Forms.Clipboard]::ContainsText()) {
-  $txt = [System.Windows.Forms.Clipboard]::GetText()
-  if (-not [string]::IsNullOrWhiteSpace($txt)) {
-    [PSCustomObject]@{ kind = 'text'; text = $txt } | ConvertTo-Json -Compress
-  } else {
-    '{"kind":"empty"}'
-  }
-} else {
-  '{"kind":"empty"}'
-}
-"#;
-        if let Ok(out) = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
-            .output()
-        {
-            if out.status.success() {
-                if let Ok(parsed) = serde_json::from_slice::<ClipboardContent>(&out.stdout) {
-                    return parsed;
-                }
-            }
-        }
-        ClipboardContent {
-            kind: "empty".into(),
-            image_data_url: None,
-            width: None,
-            height: None,
-            text: None,
-        }
+        crate::win_native::read_clipboard()
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -684,17 +590,7 @@ pub fn copy_file_to_clipboard(app: &AppHandle, file_path: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        let escaped = file_path.replace('\'', "''");
-        Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("Set-Clipboard -Path '{escaped}'"),
-            ])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        crate::win_native::copy_file_to_clipboard(file_path)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -730,7 +626,7 @@ pub fn generate_video_thumbnail(app: &AppHandle, mp4_path: &str, out_jpg: &str) 
             }
             return false;
         }
-        Command::new("ffmpeg.exe")
+        hidden_command("ffmpeg.exe")
             .args(["-y", "-i", mp4_path, "-vframes", "1", "-vf", "scale=420:-2", out_jpg])
             .status()
             .map(|s| s.success())
@@ -780,7 +676,7 @@ pub fn convert_video_to_gif(
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        let status = Command::new("ffmpeg.exe")
+        let status = hidden_command("ffmpeg.exe")
             .args([
                 "-y",
                 "-i",
@@ -827,21 +723,11 @@ pub fn detect_system_theme(app: &AppHandle) -> String {
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        if let Ok(out) = Command::new("reg.exe")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "/v",
-                "AppsUseLightTheme",
-            ])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if text.contains("0x1") {
-                return "light".into();
-            }
+        if crate::win_native::detect_system_light_theme() {
+            "light".into()
+        } else {
+            "dark".into()
         }
-        "dark".into()
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -853,44 +739,44 @@ pub fn detect_system_theme(app: &AppHandle) -> String {
 pub fn media_url_for_filename(filename: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("http://snapaura-media.localhost/history/{filename}")
+        format!("http://snapyra-media.localhost/history/{filename}")
     }
     #[cfg(not(target_os = "windows"))]
     {
-        format!("snapaura-media://history/{filename}")
+        format!("snapyra-media://history/{filename}")
     }
 }
 
 pub fn capture_url_for_filename(filename: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("http://snapaura-media.localhost/capture/{filename}")
+        format!("http://snapyra-media.localhost/capture/{filename}")
     }
     #[cfg(not(target_os = "windows"))]
     {
-        format!("snapaura-media://capture/{filename}")
+        format!("snapyra-media://capture/{filename}")
     }
 }
 
 pub fn thumb_url_for_filename(filename: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("http://snapaura-media.localhost/thumbs/{filename}")
+        format!("http://snapyra-media.localhost/thumbs/{filename}")
     }
     #[cfg(not(target_os = "windows"))]
     {
-        format!("snapaura-media://thumbs/{filename}")
+        format!("snapyra-media://thumbs/{filename}")
     }
 }
 
 pub fn pin_url_for_filename(filename: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("http://snapaura-media.localhost/pins/{filename}")
+        format!("http://snapyra-media.localhost/pins/{filename}")
     }
     #[cfg(not(target_os = "windows"))]
     {
-        format!("snapaura-media://pins/{filename}")
+        format!("snapyra-media://pins/{filename}")
     }
 }
 
@@ -917,7 +803,7 @@ pub fn trim_process_memory() {
 }
 
 #[cfg(target_os = "windows")]
-pub const WIN_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-sync --disk-cache-size=1 --media-cache-size=1 --renderer-process-limit=2";
+pub const WIN_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-sync";
 
 pub fn apply_low_memory_webview_flags<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     builder: tauri::WebviewWindowBuilder<'a, R, M>,
@@ -951,7 +837,7 @@ pub fn remember_gpu_pid_later(app: &AppHandle, label: String) {
     });
 }
 
-/// After SnapAura has had no WebView open for a while, shut down WebKit's shared GPU and
+/// After Snapyra has had no WebView open for a while, shut down WebKit's shared GPU and
 /// networking helper processes so standby memory returns to the bare Rust process.
 /// A short grace period keeps back-to-back captures instant.
 fn schedule_webkit_idle_teardown() {

@@ -43,12 +43,12 @@ export const RecordPreviewWindow: React.FC = () => {
 
   useEffect(() => {
     if (!id) return;
-    void window.snapaura.getRecordingPreview(id).then(setResult);
+    void window.snapyra.getRecordingPreview(id).then(setResult);
   }, [id]);
 
   const handleCopyFile = useCallback(async () => {
     if (!result) return;
-    const ok = await window.snapaura.copyRecordingFile(result.filePath);
+    const ok = await window.snapyra.copyRecordingFile(result.filePath);
     if (ok) {
       setCopied(true);
       showToast('已复制文件');
@@ -60,7 +60,7 @@ export const RecordPreviewWindow: React.FC = () => {
 
   const handleSaveAs = useCallback(async () => {
     if (!result) return;
-    const res = await window.snapaura.saveRecordingAs(result.filePath, result.format);
+    const res = await window.snapyra.saveRecordingAs(result.filePath, result.format);
     if (res.saved) {
       showToast('已另存为文件');
     }
@@ -70,7 +70,7 @@ export const RecordPreviewWindow: React.FC = () => {
     if (!result || result.format === 'gif' || convertingGif) return;
     setConvertingGif(true);
     try {
-      const res = await window.snapaura.exportRecordingToGif(result.filePath);
+      const res = await window.snapyra.exportRecordingToGif(result.filePath);
       if (res.saved) {
         showToast(`GIF 导出成功 (${formatBytes(res.sizeBytes ?? 0)})`);
       }
@@ -147,7 +147,7 @@ export const RecordPreviewWindow: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void window.snapaura.revealRecordingFile(result.filePath)}
+            onClick={() => void window.snapyra.revealRecordingFile(result.filePath)}
             className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/8 dark:hover:bg-white/15 text-xs text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer transition"
           >
             <FolderOpen className="w-3.5 h-3.5" />
@@ -172,7 +172,7 @@ export const RecordPreviewWindow: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => void window.snapaura.deleteRecording(result.id)}
+            onClick={() => void window.snapyra.deleteRecording(result.id)}
             title="删除录屏"
             className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer transition"
           >

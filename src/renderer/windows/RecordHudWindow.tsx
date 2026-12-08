@@ -13,8 +13,8 @@ export const RecordHudWindow: React.FC = () => {
   const dragRef = useRef<{ screenX: number; screenY: number } | null>(null);
 
   useEffect(() => {
-    void window.snapaura.getRecordingState().then(setState);
-    return window.snapaura.onRecordingStateChanged(setState);
+    void window.snapyra.getRecordingState().then(setState);
+    return window.snapyra.onRecordingStateChanged(setState);
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -30,7 +30,7 @@ export const RecordHudWindow: React.FC = () => {
     const dy = e.screenY - dragRef.current.screenY;
     if (dx !== 0 || dy !== 0) {
       dragRef.current = { screenX: e.screenX, screenY: e.screenY };
-      window.snapaura.moveRecordHudBy(dx, dy);
+      window.snapyra.moveRecordHudBy(dx, dy);
     }
   };
 
@@ -93,8 +93,8 @@ export const RecordHudWindow: React.FC = () => {
               type="button"
               onClick={() =>
                 isPaused
-                  ? void window.snapaura.resumeRecording()
-                  : void window.snapaura.pauseRecording()
+                  ? void window.snapyra.resumeRecording()
+                  : void window.snapyra.pauseRecording()
               }
               title={isPaused ? '继续录制' : '暂停录制'}
               className="w-7 h-7 rounded-full bg-slate-900/8 dark:bg-white/10 hover:bg-slate-900/15 dark:hover:bg-white/20 flex items-center justify-center text-slate-800 dark:text-slate-100 cursor-pointer transition"
@@ -106,7 +106,7 @@ export const RecordHudWindow: React.FC = () => {
           <button
             type="button"
             disabled={isProcessing}
-            onClick={() => void window.snapaura.stopRecording()}
+            onClick={() => void window.snapyra.stopRecording()}
             title="停止录制并保存 (⌘⇧R)"
             className="h-7 px-2.5 rounded-full bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer shadow-md shadow-rose-500/30 transition"
           >
@@ -117,7 +117,7 @@ export const RecordHudWindow: React.FC = () => {
           <button
             type="button"
             disabled={isProcessing}
-            onClick={() => void window.snapaura.cancelRecording()}
+            onClick={() => void window.snapyra.cancelRecording()}
             title="放弃本次录屏"
             className="w-7 h-7 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 disabled:opacity-40 flex items-center justify-center cursor-pointer transition"
           >

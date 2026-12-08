@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <!-- Single-source pure geometric Snapyra "S" mark (shared across App Icon, Sidebar Logo, and Menu Bar icon) -->
+  <path
+    d="M 71 29 C 70 19 61.5 14 50 14 C 37 14 27 20.5 27 31 C 27 42 36.5 46.5 50 49.5 C 64 52.5 74 57.5 74 69 C 74 80 63.5 86 49.5 86 C 36.5 86 27.5 80 26 70"
+    stroke="#11151C"
+    stroke-width="15"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

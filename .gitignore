@@ -3,6 +3,6 @@ dist/
 release-tauri/
 src-tauri/target/
 src-tauri/gen/
-resources/bin/snapaura-helper
+resources/bin/snapyra-helper
 *.log
 .DS_Store

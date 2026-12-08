@@ -185,7 +185,7 @@ fn destroy_stale_recording_windows(app: &AppHandle, keep_border: Option<&str>, k
 
 #[cfg(target_os = "windows")]
 fn windows_has_ffmpeg() -> bool {
-    Command::new("ffmpeg.exe")
+    crate::platform::hidden_command("ffmpeg.exe")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -265,6 +265,9 @@ pub async fn start_recording(
         let mut g = state.lock().unwrap();
         g.recording = Some(ActiveRecording {
             child: None,
+            native_stop: None,
+            native_paused: None,
+            native_thread: None,
             options: opts.clone(),
             record_id: rec_id.clone(),
             border_label: border_label.clone(),
@@ -326,9 +329,16 @@ pub async fn start_recording(
     }
 
     #[cfg(target_os = "macos")]
-    let mut child = {
+    let (mut child_opt, native_rec_handles): (
+        Option<std::process::Child>,
+        Option<(
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            std::thread::JoinHandle<()>,
+        )>,
+    ) = {
         let pid = std::process::id();
-        Command::new(&helper_bin)
+        let child = Command::new(&helper_bin)
             .args([
                 "record",
                 "--x",
@@ -358,20 +368,28 @@ pub async fn start_recording(
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Failed to spawn recorder helper: {e}"))?
+            .map_err(|e| format!("Failed to spawn recorder helper: {e}"))?;
+        (Some(child), None)
     };
 
     #[cfg(target_os = "windows")]
-    let mut child = {
-        let rx = ((opts.display_bounds.x + opts.region.x) * opts.scale_factor).round() as i64;
-        let ry = ((opts.display_bounds.y + opts.region.y) * opts.scale_factor).round() as i64;
-        let mut rw = (opts.region.width * opts.scale_factor).round().max(16.0) as i64;
-        let mut rh = (opts.region.height * opts.scale_factor).round().max(16.0) as i64;
+    let (mut child_opt, native_rec_handles): (
+        Option<std::process::Child>,
+        Option<(
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            std::thread::JoinHandle<()>,
+        )>,
+    ) = {
+        let rx = ((opts.display_bounds.x + opts.region.x) * opts.scale_factor).round() as i32;
+        let ry = ((opts.display_bounds.y + opts.region.y) * opts.scale_factor).round() as i32;
+        let mut rw = (opts.region.width * opts.scale_factor).round().max(16.0) as u32;
+        let mut rh = (opts.region.height * opts.scale_factor).round().max(16.0) as u32;
         rw = (rw / 2) * 2;
         rh = (rh / 2) * 2;
 
         if use_ffmpeg {
-            Command::new("ffmpeg.exe")
+            let child = crate::platform::hidden_command("ffmpeg.exe")
                 .args([
                     "-y",
                     "-f",
@@ -402,63 +420,52 @@ pub async fn start_recording(
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|e| format!("Failed to spawn ffmpeg recorder: {e}"))?
+                .map_err(|e| format!("Failed to spawn ffmpeg recorder: {e}"))?;
+            (Some(child), None)
         } else {
-            // Zero-dependency native Windows frame capture via .NET System.Drawing -> temp frame folder
-            let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{rec_id}"));
+            // Zero-dependency pure native Win32 GDI frame capture thread (zero PowerShell, zero black console!)
+            let frames_dir = std::env::temp_dir().join(format!("snapyra-winrec-{rec_id}"));
             let _ = fs::create_dir_all(&frames_dir);
-            let target_fps = opts.fps.min(12).max(5);
-            let interval_ms = 1000 / target_fps;
-            let escaped_dir = frames_dir.to_string_lossy().replace('\'', "''");
-            let ps = format!(
-                r#"
-Add-Type -AssemblyName System.Drawing
-$dir = '{escaped_dir}'
-$w = {rw}; $h = {rh}; $x = {rx}; $y = {ry}; $iv = {interval_ms}
-$i = 0; $paused = $false; $stop = $false
-$task = [Console]::In.ReadLineAsync()
-[Console]::Out.WriteLine('{{"event":"started"}}'); [Console]::Out.Flush()
-while (-not $stop) {{
-  if ($task.IsCompleted) {{
-    $cmd = $task.Result
-    if ($null -eq $cmd -or $cmd.Trim() -eq 'stop') {{ $stop = $true; break }}
-    if ($cmd.Trim() -eq 'pause') {{ $paused = $true; [Console]::Out.WriteLine('{{"event":"paused"}}'); [Console]::Out.Flush() }}
-    if ($cmd.Trim() -eq 'resume') {{ $paused = $false; [Console]::Out.WriteLine('{{"event":"resumed"}}'); [Console]::Out.Flush() }}
-    $task = [Console]::In.ReadLineAsync()
-  }}
-  if (-not $paused) {{
-    $t0 = [Environment]::TickCount
-    $bmp = New-Object System.Drawing.Bitmap($w, $h)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
-    $outFile = Join-Path $dir ('f_' + $i.ToString('D5') + '.png')
-    $bmp.Save($outFile, [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
-    $i++
-    $dt = [Environment]::TickCount - $t0
-    if ($dt -lt $iv) {{ Start-Sleep -Milliseconds ($iv - $dt) }}
-  }} else {{
-    Start-Sleep -Milliseconds 80
-  }}
-}}
-"#
-            );
-            Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("Failed to start Windows screen recorder: {e}"))?
+            let target_fps = opts.fps.clamp(5, 15);
+            let interval = Duration::from_millis((1000 / target_fps) as u64);
+            let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let paused_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_c = stop_flag.clone();
+            let paused_c = paused_flag.clone();
+
+            let handle = std::thread::spawn(move || {
+                let mut frame_idx: u32 = 0;
+                while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                    if paused_c.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(60));
+                        continue;
+                    }
+                    let t0 = std::time::Instant::now();
+                    let out_file = frames_dir.join(format!("f_{frame_idx:05}.png"));
+                    if crate::win_native::capture_rect_to_png(rx, ry, rw, rh, &out_file).is_ok() {
+                        frame_idx += 1;
+                    }
+                    let elapsed = t0.elapsed();
+                    if elapsed < interval {
+                        std::thread::sleep(interval - elapsed);
+                    }
+                }
+            });
+            (None, Some((stop_flag, paused_flag, handle)))
         }
     };
 
-    let stdout = child.stdout.take();
+    let stdout = child_opt.as_mut().and_then(|c| c.stdout.take());
 
     {
         let mut g = state.lock().unwrap();
         if let Some(ref mut r) = g.recording {
-            r.child = Some(child);
+            r.child = child_opt;
+            if let Some((stop_f, paused_f, handle)) = native_rec_handles {
+                r.native_stop = Some(stop_f);
+                r.native_paused = Some(paused_f);
+                r.native_thread = Some(handle);
+            }
             r.live_state.status = "recording".into();
             r.live_state.countdown_remaining = Some(0);
             r.segment_start_ms = now_ms();
@@ -521,7 +528,7 @@ while (-not $stop) {{
                                     }
                                     "error" => {
                                         eprintln!(
-                                            "[SnapAura Recorder Error] {}",
+                                            "[Snapyra Recorder Error] {}",
                                             ev.message.unwrap_or_default()
                                         );
                                     }
@@ -580,32 +587,54 @@ pub fn is_recording(app: &AppHandle) -> bool {
 }
 
 pub fn pause_recording(app: &AppHandle) {
-    let st = app.state::<SharedState>();
-    let mut g = st.lock().unwrap();
-    if let Some(ref mut r) = g.recording {
-        if r.live_state.status == "recording" {
-            if let Some(ref mut child) = r.child {
-                if let Some(ref mut stdin) = child.stdin {
-                    let _ = stdin.write_all(b"pause\n");
-                    let _ = stdin.flush();
+    let mut emit_now = false;
+    {
+        let st = app.state::<SharedState>();
+        let mut g = st.lock().unwrap();
+        if let Some(ref mut r) = g.recording {
+            if r.live_state.status == "recording" {
+                if let Some(ref mut child) = r.child {
+                    if let Some(ref mut stdin) = child.stdin {
+                        let _ = stdin.write_all(b"pause\n");
+                        let _ = stdin.flush();
+                    }
+                } else if let Some(ref paused_f) = r.native_paused {
+                    paused_f.store(true, std::sync::atomic::Ordering::SeqCst);
+                    r.accumulated_ms += now_ms().saturating_sub(r.segment_start_ms);
+                    r.live_state.status = "paused".into();
+                    emit_now = true;
                 }
             }
         }
     }
+    if emit_now {
+        emit_recording_state(app, true);
+    }
 }
 
 pub fn resume_recording(app: &AppHandle) {
-    let st = app.state::<SharedState>();
-    let mut g = st.lock().unwrap();
-    if let Some(ref mut r) = g.recording {
-        if r.live_state.status == "paused" {
-            if let Some(ref mut child) = r.child {
-                if let Some(ref mut stdin) = child.stdin {
-                    let _ = stdin.write_all(b"resume\n");
-                    let _ = stdin.flush();
+    let mut emit_now = false;
+    {
+        let st = app.state::<SharedState>();
+        let mut g = st.lock().unwrap();
+        if let Some(ref mut r) = g.recording {
+            if r.live_state.status == "paused" {
+                if let Some(ref mut child) = r.child {
+                    if let Some(ref mut stdin) = child.stdin {
+                        let _ = stdin.write_all(b"resume\n");
+                        let _ = stdin.flush();
+                    }
+                } else if let Some(ref paused_f) = r.native_paused {
+                    paused_f.store(false, std::sync::atomic::Ordering::SeqCst);
+                    r.segment_start_ms = now_ms();
+                    r.live_state.status = "recording".into();
+                    emit_now = true;
                 }
             }
         }
+    }
+    if emit_now {
+        emit_recording_state(app, true);
     }
 }
 
@@ -645,7 +674,18 @@ pub fn move_hud_by(app: &AppHandle, dx: f64, dy: f64) {
 pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     let state = app.state::<SharedState>();
 
-    let (is_countdown, rec_id, border_label, hud_label, opts, mp4_path, mut child_opt, fallback_ms) = {
+    let (
+        is_countdown,
+        rec_id,
+        border_label,
+        hud_label,
+        opts,
+        mp4_path,
+        mut child_opt,
+        native_stop,
+        native_thread,
+        fallback_ms,
+    ) = {
         let mut g = state.lock().unwrap();
         let Some(ref mut r) = g.recording else {
             return None;
@@ -669,6 +709,8 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
             r.options.clone(),
             r.temp_mp4_path.clone(),
             r.child.take(),
+            r.native_stop.take(),
+            r.native_thread.take(),
             elapsed_ms,
         )
     };
@@ -679,6 +721,14 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     macos_ext::native_border_close(app);
     if let Some(w) = app.get_webview_window(&border_label) {
         let _ = w.hide();
+    }
+
+    // Stop native Rust recorder thread if active
+    if let Some(stop_f) = native_stop {
+        stop_f.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some(handle) = native_thread {
+        let _ = handle.join();
     }
 
     // Tell helper/ffmpeg to finalize cleanly and wait for exit
@@ -704,7 +754,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     // On Windows zero-dependency GIF mode, assemble captured PNG frames into animated GIF cleanly in Rust
     #[cfg(target_os = "windows")]
     if mp4_path.extension().and_then(|e| e.to_str()) == Some("gif") {
-        let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{rec_id}"));
+        let frames_dir = std::env::temp_dir().join(format!("snapyra-winrec-{rec_id}"));
         if frames_dir.exists() {
             let mut entries: Vec<PathBuf> = fs::read_dir(&frames_dir)
                 .ok()
@@ -718,7 +768,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
                 if let Ok(out_file) = fs::File::create(&mp4_path) {
                     let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(out_file, 15);
                     let _ = encoder.set_repeat(image::codecs::gif::Repeat::Infinite);
-                    let delay_ms = (1000 / opts.fps.clamp(5, 12)) as u32;
+                    let delay_ms = (1000 / opts.fps.clamp(5, 15)) as u32;
                     let delay = image::Delay::from_numer_denom_ms(delay_ms, 1);
                     for frame_path in &entries {
                         if let Ok(img) = image::open(frame_path) {
@@ -776,7 +826,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     ));
 
     // Extract thumbnail before optional GIF conversion
-    let tmp_thumb = std::env::temp_dir().join(format!("snapaura-thumb-{rec_id}.jpg"));
+    let tmp_thumb = std::env::temp_dir().join(format!("snapyra-thumb-{rec_id}.jpg"));
     let mut thumb_data_url = fallback_video_thumb();
     if generate_video_thumbnail(app, &final_path.to_string_lossy(), &tmp_thumb.to_string_lossy()) {
         if let Ok(bytes) = fs::read(&tmp_thumb) {
@@ -882,6 +932,12 @@ pub fn cancel_recording(app: &AppHandle) {
     };
 
     if let Some(mut rec) = taken {
+        if let Some(stop_f) = rec.native_stop.take() {
+            stop_f.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if let Some(handle) = rec.native_thread.take() {
+            let _ = handle.join();
+        }
         if let Some(mut child) = rec.child.take() {
             if let Some(mut stdin) = child.stdin.take() {
                 #[cfg(target_os = "windows")]
@@ -903,7 +959,7 @@ pub fn cancel_recording(app: &AppHandle) {
         let _ = fs::remove_file(&rec.temp_mp4_path);
         #[cfg(target_os = "windows")]
         {
-            let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{}", rec.record_id));
+            let frames_dir = std::env::temp_dir().join(format!("snapyra-winrec-{}", rec.record_id));
             let _ = fs::remove_dir_all(&frames_dir);
         }
     }
@@ -936,7 +992,7 @@ pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
     let url = format!("index.html#/record-preview?id={}", result.id);
     let mut builder = apply_low_memory_webview_flags(
         WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-            .title("SnapAura 录屏预览")
+            .title("Snapyra 录屏预览")
             .inner_size(540.0, 430.0)
             .min_inner_size(420.0, 340.0)
             .background_color(bg)

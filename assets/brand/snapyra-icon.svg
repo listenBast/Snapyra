@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <!-- Authoritative Snapyra App Icon SVG (macOS squircle + unified geometric "S" mark) -->
+  <rect x="90" y="90" width="844" height="844" rx="190" fill="#FFFFFF" stroke="#0F172A" stroke-opacity="0.10" stroke-width="8" />
+  <g transform="translate(172 172) scale(6.8)">
+    <path
+      d="M 71 29 C 70 19 61.5 14 50 14 C 37 14 27 20.5 27 31 C 27 42 36.5 46.5 50 49.5 C 64 52.5 74 57.5 74 69 C 74 80 63.5 86 49.5 86 C 36.5 86 27.5 80 26 70"
+      stroke="#11151C"
+      stroke-width="15"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>

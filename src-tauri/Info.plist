@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>SnapAura needs Screen Recording permission to capture your screen, record videos, auto-detect windows, and run offline OCR.</string>
+  <string>Snapyra needs Screen Recording permission to capture your screen, record videos, auto-detect windows, and run offline OCR.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>SnapAura needs Microphone permission when you choose to record voice narration during screen recording.</string>
+  <string>Snapyra needs Microphone permission when you choose to record voice narration during screen recording.</string>
 </dict>
 </plist>

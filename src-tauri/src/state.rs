@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -27,6 +28,9 @@ pub struct ManagedPin {
 
 pub struct ActiveRecording {
     pub child: Option<Child>,
+    pub native_stop: Option<Arc<AtomicBool>>,
+    pub native_paused: Option<Arc<AtomicBool>>,
+    pub native_thread: Option<std::thread::JoinHandle<()>>,
     pub options: StartRecordingOptions,
     pub record_id: String,
     pub border_label: String,
@@ -61,11 +65,52 @@ pub struct AppStateInner {
 pub type SharedState = Arc<Mutex<AppStateInner>>;
 
 impl AppStateInner {
+    fn migrate_legacy_snapaura_dir(data_dir: &Path) {
+        if data_dir.join("settings.json").exists() {
+            return;
+        }
+        let Some(parent) = data_dir.parent() else {
+            return;
+        };
+        let legacy_dir = parent.join("com.snapaura.desktop");
+        if !legacy_dir.exists() || legacy_dir == data_dir {
+            return;
+        }
+        let _ = fs::create_dir_all(data_dir);
+        let old_settings = legacy_dir.join("settings.json");
+        if old_settings.exists() {
+            let _ = fs::copy(&old_settings, data_dir.join("settings.json"));
+        }
+        let old_hist = legacy_dir.join("history");
+        let new_hist = data_dir.join("history");
+        if old_hist.exists() {
+            let _ = fs::create_dir_all(new_hist.join("thumbs"));
+            if let Ok(entries) = fs::read_dir(&old_hist) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let name = entry.file_name();
+                    if p.is_file() {
+                        let _ = fs::copy(&p, new_hist.join(&name));
+                    }
+                }
+            }
+            if let Ok(thumbs) = fs::read_dir(old_hist.join("thumbs")) {
+                for entry in thumbs.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        let _ = fs::copy(&p, new_hist.join("thumbs").join(entry.file_name()));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn init(app: &AppHandle) -> Self {
         let data_dir = app
             .path()
             .app_data_dir()
-            .unwrap_or_else(|_| std::env::temp_dir().join("SnapAura"));
+            .unwrap_or_else(|_| std::env::temp_dir().join("Snapyra"));
+        Self::migrate_legacy_snapaura_dir(&data_dir);
         let history_dir = data_dir.join("history");
         let _ = fs::create_dir_all(&history_dir);
 
@@ -73,7 +118,7 @@ impl AppStateInner {
             .path()
             .picture_dir()
             .unwrap_or_else(|_| data_dir.clone())
-            .join("SnapAura");
+            .join("Snapyra");
 
         let settings_path = data_dir.join("settings.json");
         let mut settings: AppSettings = fs::read_to_string(&settings_path)
@@ -96,6 +141,17 @@ impl AppStateInner {
             .into_iter()
             .filter(|i| Path::new(&i.file_path).exists())
             .map(|mut item| {
+                // Upgrade legacy snapaura-media:// URLs to snapyra-media:// seamlessly
+                if item.thumbnail_data_url.contains("snapaura-media") {
+                    item.thumbnail_data_url = item.thumbnail_data_url.replace("snapaura-media", "snapyra-media");
+                    migrated_thumbs = true;
+                }
+                if let Some(ref mut mu) = item.media_url {
+                    if mu.contains("snapaura-media") {
+                        *mu = mu.replace("snapaura-media", "snapyra-media");
+                        migrated_thumbs = true;
+                    }
+                }
                 // Migrate legacy base64 thumbnails out of index.json into standalone JPEG files
                 if item.thumbnail_data_url.starts_with("data:image/jpeg")
                     || item.thumbnail_data_url.starts_with("data:image/png")

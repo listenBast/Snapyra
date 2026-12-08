@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::state::SharedState;
 
-pub const TRAY_ID: &str = "snapaura-tray";
+pub const TRAY_ID: &str = "snapyra-tray";
 
 static LAST_TRAY_TITLE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -33,7 +33,7 @@ fn load_tray_icon(app: &AppHandle) -> Option<Image<'static>> {
 }
 
 pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("SnapAura");
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("Snapyra");
 
     if let Some(icon) = load_tray_icon(app) {
         #[cfg(target_os = "macos")]
@@ -234,7 +234,7 @@ pub fn rebuild_tray_menu(app: &AppHandle) {
         PredefinedMenuItem::separator(app),
         MenuItemBuilder::with_id("open_dashboard", format!("打开主面板 ({mod_str}D)")).build(app),
         PredefinedMenuItem::separator(app),
-        MenuItemBuilder::with_id("quit", "退出 SnapAura").build(app),
+        MenuItemBuilder::with_id("quit", "退出 Snapyra").build(app),
     ) {
         mb = mb.item(&sep1).item(&dash).item(&sep2).item(&quit);
     }

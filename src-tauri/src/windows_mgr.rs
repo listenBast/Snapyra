@@ -120,7 +120,7 @@ pub fn open_dashboard(app: &AppHandle) {
             DASHBOARD_LABEL,
             WebviewUrl::App("index.html#/dashboard".into()),
         )
-        .title("SnapAura")
+        .title("Snapyra")
         .inner_size(1080.0, 720.0)
         .min_inner_size(860.0, 560.0)
         .background_color(bg)
@@ -379,8 +379,17 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         );
         if let Ok(win) = cap_builder.build() {
             macos_ext::set_overlay_window_style(&win);
-            let _ = win.set_position(LogicalPosition::new(bounds.x, bounds.y));
-            let _ = win.set_size(LogicalSize::new(bounds.width, bounds.height));
+            #[cfg(target_os = "windows")]
+            {
+                let size = mon.size();
+                let _ = win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
+                let _ = win.set_size(tauri::PhysicalSize::new(size.width, size.height));
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = win.set_position(LogicalPosition::new(bounds.x, bounds.y));
+                let _ = win.set_size(LogicalSize::new(bounds.width, bounds.height));
+            }
         }
     }
 
@@ -459,10 +468,10 @@ pub fn create_image_pin(
         .as_ref()
         .map(|b| make_thumbnail_data_url(b, 180).0);
 
-    // Store pinned PNG in a temp file served via snapaura-media://pins/<file> instead of
+    // Store pinned PNG in a temp file served via snapyra-media://pins/<file> instead of
     // keeping multi-MB Base64 strings duplicated in Rust RAM + every pin:state-changed IPC.
     let (stream_url, image_file_path) = if let Some(ref bytes) = raw_bytes {
-        let filename = format!("snapaura-pin-{id}.png");
+        let filename = format!("snapyra-pin-{id}.png");
         let tmp_path = std::env::temp_dir().join(&filename);
         if fs::write(&tmp_path, bytes).is_ok() {
             state
@@ -1005,7 +1014,7 @@ pub fn handle_pin_menu_action(app: &AppHandle, event_id: &str) {
                     let app_c = app.clone();
                     app.dialog()
                         .file()
-                        .set_file_name(format!("SnapAura_Pin_{}.png", now_ms()))
+                        .set_file_name(format!("Snapyra_Pin_{}.png", now_ms()))
                         .add_filter("PNG Image", &["png"])
                         .save_file(move |fp| {
                             let _ = &app_c;
@@ -1198,7 +1207,7 @@ pub fn maybe_auto_save_image(settings: &AppSettings, png_bytes: &[u8]) {
     } else {
         "png"
     };
-    let target = dir.join(format!("SnapAura_{}.{ext}", now_ms()));
+    let target = dir.join(format!("Snapyra_{}.{ext}", now_ms()));
     if ext == "jpg" {
         if let Ok(img) = image::load_from_memory(png_bytes) {
             let _ = img.to_rgb8().save(&target);

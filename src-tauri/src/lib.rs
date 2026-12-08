@@ -7,6 +7,8 @@ mod scroll_capture;
 mod state;
 mod tray;
 mod types;
+#[cfg(target_os = "windows")]
+mod win_native;
 mod windows_mgr;
 
 use std::fs::File;
@@ -142,7 +144,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
         ))
-        .register_uri_scheme_protocol("snapaura-media", |ctx, request| {
+        .register_uri_scheme_protocol("snapyra-media", |ctx, request| {
             let raw_path = request.uri().path();
             let host = request.uri().host().unwrap_or("");
             let is_capture = host == "capture" || raw_path.starts_with("/capture/");
@@ -264,7 +266,7 @@ pub fn run() {
             commands::system_check_update,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building SnapAura Tauri app");
+        .expect("error while building Snapyra Tauri app");
 
     app.run(|app_handle, event| match event {
         tauri::RunEvent::ExitRequested { api, code, .. } => {

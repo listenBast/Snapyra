@@ -43,10 +43,10 @@ export const App: React.FC = () => {
     const isSolid = route === '/dashboard' || route === '/record-preview' || route === '' || route === '/';
     document.documentElement.classList.toggle('solid-window', isSolid);
     const syncTheme = () => {
-      void window.snapaura.getResolvedTheme().then(applyHtmlTheme);
+      void window.snapyra.getResolvedTheme().then(applyHtmlTheme);
     };
     syncTheme();
-    const unsub = window.snapaura.onThemeChanged(applyHtmlTheme);
+    const unsub = window.snapyra.onThemeChanged(applyHtmlTheme);
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
     const onSystemChange = () => syncTheme();
     mq?.addEventListener?.('change', onSystemChange);

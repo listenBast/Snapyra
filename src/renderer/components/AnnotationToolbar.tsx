@@ -28,7 +28,8 @@ export interface ToolStyleState {
   mosaicIntensity: number;
 }
 
-const TOOL_STYLE_STORAGE_KEY = 'snapaura:tool-style-v1';
+const TOOL_STYLE_STORAGE_KEY = 'snapyra:tool-style-v1';
+const LEGACY_TOOL_STYLE_STORAGE_KEY = 'snapaura:tool-style-v1';
 
 export const DEFAULT_TOOL_STYLE: ToolStyleState = {
   color: '#EF4444',
@@ -42,7 +43,9 @@ export const DEFAULT_TOOL_STYLE: ToolStyleState = {
 
 export function loadSavedToolStyle(): ToolStyleState {
   try {
-    const raw = window.localStorage.getItem(TOOL_STYLE_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(TOOL_STYLE_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_TOOL_STYLE_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_TOOL_STYLE };
     const parsed = JSON.parse(raw) as Partial<ToolStyleState>;
     return {
@@ -127,7 +130,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     <div className="flex flex-col items-center gap-1.5">
       {/* Main tool row */}
       {!onlyStyleBar && (
-        <div className="glass-panel rounded-xl px-1.5 py-1 flex items-center gap-0.5">
+        <div className="glass-panel rounded-xl px-1.5 py-1 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
         {TOOLS.map((t) => {
           const active = activeTool === t.id;
           return (

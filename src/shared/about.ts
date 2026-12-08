@@ -10,12 +10,12 @@ export interface AboutConfig {
 }
 
 export const ABOUT_INFO: AboutConfig = {
-  name: 'SnapAura',
+  name: 'Snapyra',
   license: 'MIT',
   author: 'listenBast',
   authorUrl: 'https://github.com/listenBast',
-  repoUrl: 'https://github.com/listenBast/SnapAura',
-  issuesUrl: 'https://github.com/listenBast/SnapAura/issues',
-  sponsorUrl: 'https://github.com/listenBast/SnapAura',
+  repoUrl: 'https://github.com/listenBast/Snapyra',
+  issuesUrl: 'https://github.com/listenBast/Snapyra/issues',
+  sponsorUrl: 'https://github.com/listenBast/Snapyra',
   sponsorText: '为爱发电 · Star 支持',
 };

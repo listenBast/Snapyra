@@ -432,7 +432,7 @@ private func joinRowBlocks(_ row: [OcrCandidate]) -> String {
 
 func handleOcr(args: [String]) {
   guard let imagePath = args.first else {
-    fputs("Usage: snapaura-helper ocr <imagePath>\n", stderr)
+    fputs("Usage: snapyra-helper ocr <imagePath>\n", stderr)
     exit(1)
   }
 
@@ -691,7 +691,7 @@ func handlePermission(args: [String]) {
 
 func handleCopyFile(args: [String]) {
   guard let filePath = args.first else {
-    fputs("Usage: snapaura-helper copy-file <filePath>\n", stderr)
+    fputs("Usage: snapyra-helper copy-file <filePath>\n", stderr)
     exit(1)
   }
   let url = URL(fileURLWithPath: filePath)
@@ -703,7 +703,7 @@ func handleCopyFile(args: [String]) {
 
 func handleCopyImage(args: [String]) {
   guard let imagePath = args.first else {
-    fputs("Usage: snapaura-helper copy-image <imagePath>\n", stderr)
+    fputs("Usage: snapyra-helper copy-image <imagePath>\n", stderr)
     exit(1)
   }
   guard let img = NSImage(contentsOfFile: imagePath), let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)) else {
@@ -760,7 +760,7 @@ func handleSystemTheme() {
 
 func handleVideoThumb(args: [String]) async {
   guard args.count >= 2 else {
-    fputs("Usage: snapaura-helper video-thumb <inputMp4> <outputJpg> [--max-width 420]\n", stderr)
+    fputs("Usage: snapyra-helper video-thumb <inputMp4> <outputJpg> [--max-width 420]\n", stderr)
     exit(1)
   }
   let inputPath = args[0]
@@ -789,7 +789,7 @@ func handleVideoThumb(args: [String]) async {
 
 func handleToGif(args: [String]) async {
   guard args.count >= 2 else {
-    fputs("Usage: snapaura-helper to-gif <inputMp4> <outputGif> [--fps 12] [--max-width 900]\n", stderr)
+    fputs("Usage: snapyra-helper to-gif <inputMp4> <outputGif> [--fps 12] [--max-width 900]\n", stderr)
     exit(1)
   }
   let inputPath = args[0]
@@ -864,7 +864,7 @@ final class ScreenRecorderWriter: NSObject, SCStreamOutput, SCStreamDelegate, @u
   private let writer: AVAssetWriter
   private let videoInput: AVAssetWriterInput
   private let audioInput: AVAssetWriterInput?
-  private let queue = DispatchQueue(label: "com.snapaura.recorder.writer")
+  private let queue = DispatchQueue(label: "com.snapyra.recorder.writer")
 
   private var sessionStarted = false
   private var firstVideoPTS: CMTime = .invalid
@@ -908,7 +908,7 @@ final class ScreenRecorderWriter: NSObject, SCStreamOutput, SCStreamDelegate, @u
     let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
     vInput.expectsMediaDataInRealTime = true
     guard writer.canAdd(vInput) else {
-      throw NSError(domain: "SnapAuraRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot add video input"])
+      throw NSError(domain: "SnapyraRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot add video input"])
     }
     writer.add(vInput)
     self.videoInput = vInput
@@ -934,7 +934,7 @@ final class ScreenRecorderWriter: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     super.init()
     guard writer.startWriting() else {
-      throw writer.error ?? NSError(domain: "SnapAuraRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to start AVAssetWriter"])
+      throw writer.error ?? NSError(domain: "SnapyraRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to start AVAssetWriter"])
     }
   }
 
@@ -1057,7 +1057,7 @@ final class ScreenRecorderWriter: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
 func handleRecord(args: [String]) async {
   guard let outPath = argValue(args, "--out") else {
-    fputs("Usage: snapaura-helper record --x <x> --y <y> --w <w> --h <h> --out <mp4Path> [...]\n", stderr)
+    fputs("Usage: snapyra-helper record --x <x> --y <y> --w <w> --h <h> --out <mp4Path> [...]\n", stderr)
     exit(1)
   }
 
@@ -1094,7 +1094,7 @@ func handleRecord(args: [String]) async {
       exit(1)
     }
 
-    // Exclude SnapAura itself so our recording frame & HUD pill never show up in the video!
+    // Exclude Snapyra itself so our recording frame & HUD pill never show up in the video!
     let excludedApps = excludePid > 0
       ? content.applications.filter { $0.processID == pid_t(excludePid) }
       : []
@@ -1138,7 +1138,7 @@ func handleRecord(args: [String]) async {
     )
 
     let stream = SCStream(filter: filter, configuration: config, delegate: recorder)
-    let sampleQueue = DispatchQueue(label: "com.snapaura.recorder.samples", qos: .userInteractive)
+    let sampleQueue = DispatchQueue(label: "com.snapyra.recorder.samples", qos: .userInteractive)
     try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: sampleQueue)
     if audioMode == "system" {
       try stream.addStreamOutput(recorder, type: .audio, sampleHandlerQueue: sampleQueue)
@@ -1190,11 +1190,11 @@ func handleRecord(args: [String]) async {
 }
 
 @main
-struct SnapAuraHelper {
+struct SnapyraHelper {
   static func main() async {
     let args = Array(CommandLine.arguments.dropFirst())
     guard let cmd = args.first else {
-      fputs("Usage: snapaura-helper <windows|ocr|permission|record|to-gif|video-thumb|copy-file> [args...]\n", stderr)
+      fputs("Usage: snapyra-helper <windows|ocr|permission|record|to-gif|video-thumb|copy-file> [args...]\n", stderr)
       exit(1)
     }
     let rest = Array(args.dropFirst())

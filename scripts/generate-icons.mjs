@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const buildDir = path.resolve(rootDir, 'build');
+const brandDir = path.resolve(rootDir, 'assets/brand');
 const rendererAssetsDir = path.resolve(rootDir, 'src/renderer/assets');
 const tauriIconsDir = path.resolve(rootDir, 'src-tauri/icons');
 
@@ -15,6 +16,7 @@ fs.mkdirSync(rendererAssetsDir, { recursive: true });
 fs.mkdirSync(tauriIconsDir, { recursive: true });
 
 const scriptPath = fileURLToPath(import.meta.url);
+const markSvgPath = path.join(brandDir, 'snapyra-mark.svg');
 const iconPng = path.join(buildDir, 'icon.png');
 const iconIcns = path.join(buildDir, 'icon.icns');
 const iconIco = path.join(buildDir, 'icon.ico');
@@ -30,7 +32,10 @@ if (
   fs.existsSync(trayPng) &&
   fs.existsSync(rendererLogoPng)
 ) {
-  const srcTime = fs.statSync(scriptPath).mtimeMs;
+  const srcTime = Math.max(
+    fs.statSync(scriptPath).mtimeMs,
+    fs.existsSync(markSvgPath) ? fs.statSync(markSvgPath).mtimeMs : 0
+  );
   const outTime = fs.statSync(iconPng).mtimeMs;
   if (outTime >= srcTime) {
     console.log('[icons] All icons are up to date.');
@@ -47,13 +52,52 @@ if (process.platform !== 'darwin') {
   process.exit(0);
 }
 
-// Render crisp minimalist vector icons via macOS CoreText + CoreGraphics:
-// 1. App Icon: pure white macOS squircle with a bold, optically centered capital "S"
-// 2. Menu Bar Icon (trayTemplate.png): pure white capital "S" on a 100% transparent background
+// Parse the single authoritative geometric "S" path from assets/brand/snapyra-mark.svg
+// so App Icon, Sidebar Logo, and Menu Bar Template Icon share 100% identical stroke weight and curves.
+const svgRaw = fs.readFileSync(markSvgPath, 'utf-8');
+const dMatch = svgRaw.match(/\bd="([^"]+)"/);
+const swMatch = svgRaw.match(/\bstroke-width="([0-9.]+)"/);
+if (!dMatch) {
+  console.error('[icons] Failed to parse <path d="..."> from', markSvgPath);
+  process.exit(1);
+}
+const svgPathD = dMatch[1].trim();
+const svgStrokeWidth = swMatch ? Number(swMatch[1]) : 15;
+
+// Parse M / C commands from the normalized 0..100 viewBox SVG path into Swift CoreGraphics calls
+function svgPathToSwiftCommands(d) {
+  const tokens = d.match(/[MC]|-?\d+(?:\.\d+)?/g) || [];
+  const lines = [];
+  let i = 0;
+  let cmd = '';
+  while (i < tokens.length) {
+    if (tokens[i] === 'M' || tokens[i] === 'C') {
+      cmd = tokens[i++];
+    }
+    if (cmd === 'M') {
+      const x = Number(tokens[i++]);
+      const y = Number(tokens[i++]);
+      lines.push(`  p.move(to: pt(${x}, ${y}))`);
+    } else if (cmd === 'C') {
+      const x1 = Number(tokens[i++]);
+      const y1 = Number(tokens[i++]);
+      const x2 = Number(tokens[i++]);
+      const y2 = Number(tokens[i++]);
+      const x = Number(tokens[i++]);
+      const y = Number(tokens[i++]);
+      lines.push(`  p.addCurve(to: pt(${x}, ${y}), control1: pt(${x1}, ${y1}), control2: pt(${x2}, ${y2}))`);
+    } else {
+      i++;
+    }
+  }
+  return lines.join('\n');
+}
+
+const swiftPathOps = svgPathToSwiftCommands(svgPathD);
+
 const swiftRenderScript = `
 import AppKit
 import CoreGraphics
-import CoreText
 import Foundation
 
 func savePNG(_ image: CGImage, to path: String) {
@@ -66,41 +110,31 @@ func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGCo
   CGColor(red: r, green: g, blue: b, alpha: a)
 }
 
-func makeLetterPath(_ char: String, fontSize: CGFloat, weight: NSFont.Weight) -> CGPath {
-  let baseFont = NSFont.systemFont(ofSize: fontSize, weight: weight)
-  let ctFont = baseFont as CTFont
-  var uniChar = Array(char.utf16)
-  var glyph: CGGlyph = 0
-  guard CTFontGetGlyphsForCharacters(ctFont, &uniChar, &glyph, 1),
-        let rawPath = CTFontCreatePathForGlyph(ctFont, glyph, nil) else {
-    fputs("Failed to create glyph path\\n", stderr)
-    exit(1)
+/// Draws the unified Snapyra "S" mark from assets/brand/snapyra-mark.svg
+/// mapped cleanly into \`targetRect\` (in standard CG bottom-left coordinates).
+func drawUnifiedSMark(in ctx: CGContext, targetRect: CGRect, strokeColor: CGColor) {
+  let scaleX = targetRect.width / 100.0
+  let scaleY = targetRect.height / 100.0
+  let scale = min(scaleX, scaleY)
+  let originX = targetRect.midX - 50.0 * scale
+  let originY = targetRect.midY - 50.0 * scale
+
+  // SVG Y grows downward; CoreGraphics Y grows upward
+  func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    CGPoint(x: originX + x * scale, y: originY + (100.0 - y) * scale)
   }
-  return rawPath
-}
 
-func drawCenteredGlyph(
-  in ctx: CGContext,
-  letter: String,
-  targetHeight: CGFloat,
-  center: CGPoint,
-  weight: NSFont.Weight,
-  fill: CGColor
-) {
-  // Build at high reference size so Bezier curves remain ultra crisp at any output resolution
-  let rawPath = makeLetterPath(letter, fontSize: 1000, weight: weight)
-  let box = rawPath.boundingBoxOfPath
-  let scale = targetHeight / max(box.height, 1.0)
+  let p = CGMutablePath()
+${swiftPathOps}
 
-  var transform = CGAffineTransform.identity
-  transform = transform.translatedBy(x: center.x, y: center.y)
-  transform = transform.scaledBy(x: scale, y: scale)
-  transform = transform.translatedBy(x: -box.midX, y: -box.midY)
-
-  guard let fitted = rawPath.copy(using: &transform) else { return }
-  ctx.addPath(fitted)
-  ctx.setFillColor(fill)
-  ctx.fillPath()
+  ctx.saveGState()
+  ctx.addPath(p)
+  ctx.setStrokeColor(strokeColor)
+  ctx.setLineWidth(${svgStrokeWidth} * scale)
+  ctx.setLineCap(.round)
+  ctx.setLineJoin(.round)
+  ctx.strokePath()
+  ctx.restoreGState()
 }
 
 func makeAppIcon(size: Int, includeSquircleShadow: Bool) -> CGImage {
@@ -120,14 +154,11 @@ func makeAppIcon(size: Int, includeSquircleShadow: Bool) -> CGImage {
   ctx.setShouldAntialias(true)
   ctx.interpolationQuality = .high
 
-  // Apple macOS Big Sur / Sequoia squircle safe area for app bundle icon;
-  // full-bleed for in-app sidebar / About logo (clipped cleanly by CSS rounded-xl)
   let margin = includeSquircleShadow ? s * 0.088 : 0.0
   let baseRect = CGRect(x: margin, y: margin, width: s - margin * 2, height: s - margin * 2)
   let cornerR = includeSquircleShadow ? baseRect.width * 0.225 : 0.0
   let squircle = CGPath(roundedRect: baseRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
 
-  // Soft authentic macOS elevation shadow for Dock / Finder
   if includeSquircleShadow {
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.015), blur: s * 0.04, color: color(0.05, 0.08, 0.16, 0.22))
@@ -137,24 +168,22 @@ func makeAppIcon(size: Int, includeSquircleShadow: Bool) -> CGImage {
     ctx.restoreGState()
   }
 
-  // Pure crisp white background inside squircle
   ctx.saveGState()
   ctx.addPath(squircle)
   ctx.clip()
   ctx.setFillColor(color(1.0, 1.0, 1.0, 1.0))
   ctx.fill(baseRect)
 
-  // Optically centered bold capital "S" in crisp obsidian black
-  drawCenteredGlyph(
-    in: ctx,
-    letter: "S",
-    targetHeight: baseRect.height * 0.56,
-    center: CGPoint(x: baseRect.midX, y: baseRect.midY),
-    weight: .bold,
-    fill: color(0.07, 0.08, 0.11, 1.0)
+  // Identical mark proportion (76% of container) across App Icon and Sidebar Logo
+  let markSize = baseRect.width * 0.76
+  let markRect = CGRect(
+    x: baseRect.midX - markSize / 2.0,
+    y: baseRect.midY - markSize / 2.0,
+    width: markSize,
+    height: markSize
   )
+  drawUnifiedSMark(in: ctx, targetRect: markRect, strokeColor: color(0.067, 0.082, 0.110, 1.0))
 
-  // Delicate hairline border on squircle so pure white icon stays defined on light wallpapers
   if includeSquircleShadow {
     ctx.addPath(squircle)
     ctx.setStrokeColor(color(0.06, 0.09, 0.16, 0.10))
@@ -183,15 +212,10 @@ func makeTrayIcon(size: Int) -> CGImage {
   ctx.setShouldAntialias(true)
   ctx.interpolationQuality = .high
 
-  // 100% transparent canvas with a crisp pure-white capital "S" sized to Apple HIG (~15.5pt in 22pt slot)
-  drawCenteredGlyph(
-    in: ctx,
-    letter: "S",
-    targetHeight: s * 0.68,
-    center: CGPoint(x: s / 2, y: s / 2),
-    weight: .bold,
-    fill: color(1.0, 1.0, 1.0, 1.0)
-  )
+  // Same unified geometric S path & exact same stroke-to-height ratio (Apple HIG 22pt slot)
+  let markSize = s * 0.86
+  let markRect = CGRect(x: (s - markSize) / 2.0, y: (s - markSize) / 2.0, width: markSize, height: markSize)
+  drawUnifiedSMark(in: ctx, targetRect: markRect, strokeColor: color(1.0, 1.0, 1.0, 1.0))
 
   return ctx.makeImage()!
 }
@@ -205,17 +229,17 @@ savePNG(makeAppIcon(size: 256, includeSquircleShadow: false), to: rendererOut)
 savePNG(makeTrayIcon(size: 44), to: outDir + "/trayTemplate.png")
 `;
 
-const tmpSwift = path.join(os.tmpdir(), `snapaura-icons-${Date.now()}.swift`);
+const tmpSwift = path.join(os.tmpdir(), `snapyra-icons-${Date.now()}.swift`);
 fs.writeFileSync(tmpSwift, swiftRenderScript, 'utf-8');
 try {
-  console.log('[icons] Generating minimalist white "S" App Icon, Sidebar Logo, and transparent white "S" Menu Bar Icon...');
+  console.log('[icons] Generating unified SVG-based Snapyra App Icon, Sidebar Logo, and Menu Bar Template Icon...');
   execFileSync('swift', [tmpSwift, buildDir, rendererLogoPng], { stdio: 'inherit' });
 } finally {
   fs.unlinkSync(tmpSwift);
 }
 
 // Build macOS .icns via iconutil
-const iconsetDir = path.join(os.tmpdir(), `SnapAura-${Date.now()}.iconset`);
+const iconsetDir = path.join(os.tmpdir(), `Snapyra-${Date.now()}.iconset`);
 fs.mkdirSync(iconsetDir, { recursive: true });
 const icnsSizes = [
   ['icon_16x16.png', 16],

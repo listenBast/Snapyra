@@ -77,7 +77,7 @@ const sampleAnns = [
     type: 'text',
     x: 50,
     y: 300,
-    text: 'SnapAura Test',
+    text: 'Snapyra Test',
     fontSize: 18,
     color: '#FFFFFF',
     strokeWidth: 2,
@@ -110,6 +110,8 @@ assert.ok(fs.existsSync(path.resolve(rootDir, 'build/trayTemplate.png')), 'trayT
 assert.ok(fs.existsSync(path.resolve(rootDir, 'dist/index.html')), 'Renderer dist missing');
 assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/tauri.conf.json')), 'Tauri config missing');
 assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/icons/icon.icns')), 'Tauri macOS icon missing');
+assert.ok(fs.existsSync(path.resolve(rootDir, 'assets/brand/snapyra-icon.svg')), 'Master SVG icon missing');
+assert.ok(fs.existsSync(path.resolve(rootDir, 'assets/brand/snapyra-mark.svg')), 'Master SVG mark missing');
 assert.ok(fs.existsSync(path.resolve(rootDir, 'src-tauri/icons/icon.ico')), 'Tauri Windows icon missing');
 
-console.log('✅ All SnapAura core verification assertions passed!');
+console.log('✅ All Snapyra core verification assertions passed!');

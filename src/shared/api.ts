@@ -15,7 +15,7 @@ import type {
   UpdateCheckResult,
 } from './types';
 
-export interface SnapAuraAPI {
+export interface SnapyraAPI {
   // Capture
   startCapture: (mode?: CaptureMode, hideDashboard?: boolean) => Promise<boolean>;
   getCaptureSession: (sessionId: string, displayId: number) => Promise<CaptureSessionPayload | null>;

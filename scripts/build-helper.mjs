@@ -11,9 +11,9 @@ if (process.platform !== 'darwin') {
   process.exit(0);
 }
 
-const swiftSrc = path.resolve(rootDir, 'native/macos/SnapAuraHelper.swift');
+const swiftSrc = path.resolve(rootDir, 'native/macos/SnapyraHelper.swift');
 const outDir = path.resolve(rootDir, 'resources/bin');
-const outBin = path.resolve(outDir, 'snapaura-helper');
+const outBin = path.resolve(outDir, 'snapyra-helper');
 
 if (!fs.existsSync(swiftSrc)) {
   console.error('[build-helper] Missing Swift source:', swiftSrc);
@@ -22,17 +22,37 @@ if (!fs.existsSync(swiftSrc)) {
 
 fs.mkdirSync(outDir, { recursive: true });
 
-// Skip recompile if binary is newer than source
-if (fs.existsSync(outBin)) {
+function resolveTargetArch() {
+  const idx = process.argv.indexOf('--arch');
+  const raw =
+    (idx !== -1 && process.argv[idx + 1]) ||
+    process.env.SNAPYRA_TARGET_ARCH ||
+    process.env.TAURI_ENV_TARGET_TRIPLE ||
+    process.arch;
+  if (raw.includes('x86_64') || raw === 'x64') return 'x86_64';
+  return 'arm64';
+}
+
+const arch = resolveTargetArch();
+const force = process.argv.includes('--force');
+
+// Skip recompile only if binary exists, is newer than source, AND matches target arch
+if (!force && fs.existsSync(outBin)) {
   const srcStat = fs.statSync(swiftSrc);
   const binStat = fs.statSync(outBin);
-  if (binStat.mtimeMs >= srcStat.mtimeMs && !process.argv.includes('--force')) {
-    console.log('[build-helper] macOS helper is up to date:', outBin);
+  let archMatches = false;
+  try {
+    const info = execFileSync('lipo', ['-archs', outBin], { encoding: 'utf-8' }).trim();
+    archMatches = info.split(/\s+/).includes(arch);
+  } catch {
+    archMatches = false;
+  }
+  if (binStat.mtimeMs >= srcStat.mtimeMs && archMatches) {
+    console.log(`[build-helper] macOS helper (${arch}) is up to date:`, outBin);
     process.exit(0);
   }
 }
 
-const arch = process.arch === 'x64' ? 'x86_64' : 'arm64';
 console.log(`[build-helper] Compiling macOS Swift helper (${arch}-apple-macos13.0)...`);
 execFileSync(
   'swiftc',
@@ -66,4 +86,4 @@ execFileSync(
   { stdio: 'inherit' }
 );
 fs.chmodSync(outBin, 0o755);
-console.log('[build-helper] Compiled successfully:', outBin);
+console.log(`[build-helper] Compiled successfully (${arch}):`, outBin);

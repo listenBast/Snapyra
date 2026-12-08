@@ -128,18 +128,18 @@ export const DashboardWindow: React.FC = () => {
   }, []);
 
   const refreshSystemInfo = useCallback(async () => {
-    const info = await window.snapaura.getSystemInfo();
+    const info = await window.snapyra.getSystemInfo();
     setSysInfo(info);
   }, []);
 
   useEffect(() => {
-    void window.snapaura.listHistory().then(setHistory);
-    void window.snapaura.listPins().then(setPins);
-    void window.snapaura.getSettings().then(setSettings);
+    void window.snapyra.listHistory().then(setHistory);
+    void window.snapyra.listPins().then(setPins);
+    void window.snapyra.getSettings().then(setSettings);
     void refreshSystemInfo();
 
-    const unsubHistory = window.snapaura.onHistoryUpdated(setHistory);
-    const unsubPins = window.snapaura.onPinsListChanged(setPins);
+    const unsubHistory = window.snapyra.onHistoryUpdated(setHistory);
+    const unsubPins = window.snapyra.onPinsListChanged(setPins);
     const onFocus = () => {
       void refreshSystemInfo();
     };
@@ -164,7 +164,7 @@ export const DashboardWindow: React.FC = () => {
       }
       const accel = formatAcceleratorFromEvent(e);
       if (!accel) return;
-      const updated = await window.snapaura.updateSettings({
+      const updated = await window.snapyra.updateSettings({
         shortcuts: { ...settings.shortcuts, [recordingKey]: accel },
       });
       setSettings(updated);
@@ -177,7 +177,7 @@ export const DashboardWindow: React.FC = () => {
   }, [recordingKey, settings, refreshSystemInfo, showToast]);
 
   const updateSetting = async (patch: Partial<AppSettings>) => {
-    const updated = await window.snapaura.updateSettings(patch);
+    const updated = await window.snapyra.updateSettings(patch);
     setSettings(updated);
     if (patch.shortcuts) {
       await refreshSystemInfo();
@@ -190,7 +190,7 @@ export const DashboardWindow: React.FC = () => {
     setOcrError(null);
     setOcrResult(null);
     try {
-      const res = await window.snapaura.ocrHistory(item.id);
+      const res = await window.snapyra.ocrHistory(item.id);
       setOcrResult(res);
     } catch (err) {
       setOcrError((err as Error).message || 'OCR 识别失败');
@@ -240,13 +240,13 @@ export const DashboardWindow: React.FC = () => {
         <div className={`px-4 ${isMac ? 'pt-1 pb-2' : 'pt-4 pb-2'} flex items-center gap-2.5 app-drag`}>
           <img
             src={logoImg}
-            alt="SnapAura"
+            alt="Snapyra"
             className="w-9 h-9 rounded-xl shrink-0 ring-1 ring-black/6 dark:ring-white/10"
             draggable={false}
           />
           <div>
             <div className="text-sm font-bold tracking-tight leading-none text-slate-900 dark:text-white">
-              SnapAura
+              Snapyra
             </div>
             <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
               v{sysInfo?.appVersion ?? '1.0.0'}
@@ -258,7 +258,7 @@ export const DashboardWindow: React.FC = () => {
         <div className="px-3 mt-3 space-y-1.5">
           <button
             type="button"
-            onClick={() => void window.snapaura.startCapture('standard', true)}
+            onClick={() => void window.snapyra.startCapture('standard', true)}
             className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white text-xs font-semibold flex items-center justify-between shadow-sm cursor-pointer transition-colors duration-100"
           >
             <span className="flex items-center gap-2">
@@ -272,7 +272,7 @@ export const DashboardWindow: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => void window.snapaura.startCapture('record', true)}
+            onClick={() => void window.snapyra.startCapture('record', true)}
             className="w-full py-2 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/18 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-600 dark:text-rose-200 text-xs font-medium flex items-center justify-between cursor-pointer transition-colors duration-100 border border-rose-500/20 dark:border-rose-500/25"
           >
             <span className="flex items-center gap-2">
@@ -286,7 +286,7 @@ export const DashboardWindow: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => void window.snapaura.startCapture('ocr', true)}
+            onClick={() => void window.snapyra.startCapture('ocr', true)}
             className="w-full py-2 px-3 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between cursor-pointer transition-colors duration-100 border border-slate-200/80 dark:border-white/[0.06]"
           >
             <span className="flex items-center gap-2">
@@ -301,7 +301,7 @@ export const DashboardWindow: React.FC = () => {
           <button
             type="button"
             onClick={async () => {
-              const res = await window.snapaura.pinFromClipboard();
+              const res = await window.snapyra.pinFromClipboard();
               if (!res.created && res.reason) showToast(res.reason);
               else showToast('已从剪贴板创建悬浮贴图');
             }}
@@ -399,7 +399,7 @@ export const DashboardWindow: React.FC = () => {
                   需要开启「屏幕录制」权限
                 </div>
                 <div className="text-amber-700/80 dark:text-amber-200/75 mt-0.5">
-                  在系统设置勾选 SnapAura 后，点击右侧「重启生效」即可。
+                  在系统设置勾选 Snapyra 后，点击右侧「重启生效」即可。
                 </div>
               </div>
             </div>
@@ -407,8 +407,8 @@ export const DashboardWindow: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  await window.snapaura.requestPermission();
-                  await window.snapaura.openPrivacySettings();
+                  await window.snapyra.requestPermission();
+                  await window.snapyra.openPrivacySettings();
                 }}
                 className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer"
               >
@@ -416,7 +416,7 @@ export const DashboardWindow: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => void window.snapaura.relaunchApp()}
+                onClick={() => void window.snapyra.relaunchApp()}
                 className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 font-medium text-xs cursor-pointer"
                 title="勾选权限后点击这里一键重启使其立即生效"
               >
@@ -425,7 +425,7 @@ export const DashboardWindow: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  const info = await window.snapaura.getSystemInfo();
+                  const info = await window.snapyra.getSystemInfo();
                   setSysInfo(info);
                   if (info.screenRecordingGranted) {
                     showToast('已检测到屏幕录制权限');
@@ -488,7 +488,7 @@ export const DashboardWindow: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      void window.snapaura.clearHistory();
+                      void window.snapyra.clearHistory();
                       showToast('已清空截图历史');
                     }}
                     className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-transparent hover:bg-rose-500/15 text-xs text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer transition"
@@ -573,7 +573,7 @@ export const DashboardWindow: React.FC = () => {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => void window.snapaura.openHistoryRecording(item.id)}
+                                  onClick={() => void window.snapyra.openHistoryRecording(item.id)}
                                   title="播放预览"
                                   className="p-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white cursor-pointer transition"
                                 >
@@ -582,7 +582,7 @@ export const DashboardWindow: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await window.snapaura.copyHistory(item.id);
+                                    await window.snapyra.copyHistory(item.id);
                                     showToast('已复制文件到剪贴板，可直接 ⌘V 发送');
                                   }}
                                   title="复制视频/GIF文件"
@@ -595,7 +595,7 @@ export const DashboardWindow: React.FC = () => {
                                     type="button"
                                     onClick={async () => {
                                       showToast('正在转换导出 GIF...');
-                                      const res = await window.snapaura.exportHistoryGif(item.id);
+                                      const res = await window.snapyra.exportHistoryGif(item.id);
                                       if (res.saved) showToast('GIF 导出成功');
                                     }}
                                     title="导出为 GIF 动图"
@@ -610,7 +610,7 @@ export const DashboardWindow: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await window.snapaura.copyHistory(item.id);
+                                    await window.snapyra.copyHistory(item.id);
                                     showToast('已复制到剪贴板');
                                   }}
                                   title="复制图片"
@@ -621,7 +621,7 @@ export const DashboardWindow: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await window.snapaura.pinHistory(item.id);
+                                    await window.snapyra.pinHistory(item.id);
                                     showToast('已重新贴图到屏幕');
                                   }}
                                   title="贴图到屏幕"
@@ -641,7 +641,7 @@ export const DashboardWindow: React.FC = () => {
                             )}
                             <button
                               type="button"
-                              onClick={() => void window.snapaura.revealHistory(item.id)}
+                              onClick={() => void window.snapyra.revealHistory(item.id)}
                               title="在访达/文件夹中显示"
                               className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer transition"
                             >
@@ -649,7 +649,7 @@ export const DashboardWindow: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void window.snapaura.deleteHistory(item.id)}
+                              onClick={() => void window.snapyra.deleteHistory(item.id)}
                               title="删除"
                               className="p-2 rounded-xl bg-white/15 hover:bg-rose-500 text-white cursor-pointer transition"
                             >
@@ -716,7 +716,7 @@ export const DashboardWindow: React.FC = () => {
                 <button
                   type="button"
                   disabled={pins.length === 0}
-                  onClick={() => void window.snapaura.toggleAllPins()}
+                  onClick={() => void window.snapyra.toggleAllPins()}
                   className="px-3 py-1.5 rounded-xl bg-white dark:bg-white/8 border border-slate-200 dark:border-transparent hover:bg-slate-100 dark:hover:bg-white/15 disabled:opacity-40 text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <EyeOff className="w-3.5 h-3.5" />
@@ -725,7 +725,7 @@ export const DashboardWindow: React.FC = () => {
                 <button
                   type="button"
                   disabled={pins.length === 0}
-                  onClick={() => void window.snapaura.closeAllPins()}
+                  onClick={() => void window.snapyra.closeAllPins()}
                   className="px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 disabled:opacity-40 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -787,7 +787,7 @@ export const DashboardWindow: React.FC = () => {
                       {p.clickThrough && (
                         <button
                           type="button"
-                          onClick={() => void window.snapaura.togglePinClickThrough(p.id, false)}
+                          onClick={() => void window.snapyra.togglePinClickThrough(p.id, false)}
                           className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                         >
                           <Ghost className="w-3.5 h-3.5" />
@@ -796,7 +796,7 @@ export const DashboardWindow: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        onClick={() => void window.snapaura.focusPin(p.id)}
+                        onClick={() => void window.snapyra.focusPin(p.id)}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/8 dark:hover:bg-white/15 text-xs text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -804,14 +804,14 @@ export const DashboardWindow: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void window.snapaura.togglePinThumbnail(p.id)}
+                        onClick={() => void window.snapyra.togglePinThumbnail(p.id)}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/8 dark:hover:bg-white/15 text-xs text-slate-700 dark:text-slate-200 cursor-pointer"
                       >
                         {p.thumbnailMode ? '还原' : '缩略图'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => void window.snapaura.closePin(p.id)}
+                        onClick={() => void window.snapyra.closePin(p.id)}
                         className="p-1.5 rounded-lg text-rose-500 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -988,7 +988,7 @@ export const DashboardWindow: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          const dir = await window.snapaura.chooseDirectory();
+                          const dir = await window.snapyra.chooseDirectory();
                           if (dir) {
                             await updateSetting({ autoSaveDir: dir });
                             showToast('已更新保存目录');
@@ -1140,12 +1140,12 @@ export const DashboardWindow: React.FC = () => {
                       disabled={checkingUpdate}
                       onClick={async () => {
                         if (updateResult?.hasUpdate) {
-                          void window.snapaura.openExternalUrl(updateResult.releaseUrl);
+                          void window.snapyra.openExternalUrl(updateResult.releaseUrl);
                           return;
                         }
                         setCheckingUpdate(true);
                         try {
-                          const res = await window.snapaura.checkForUpdate();
+                          const res = await window.snapyra.checkForUpdate();
                           setUpdateResult(res);
                           if (res.error) showToast(res.error);
                           else if (res.hasUpdate) showToast(`发现新版本 v${res.latestVersion}`);
@@ -1204,7 +1204,7 @@ export const DashboardWindow: React.FC = () => {
                       <button
                         key={row.label}
                         type="button"
-                        onClick={() => void window.snapaura.openExternalUrl(row.url)}
+                        onClick={() => void window.snapyra.openExternalUrl(row.url)}
                         className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer transition"
                       >
                         <span className="flex items-center gap-2.5 font-medium text-slate-800 dark:text-slate-200">
@@ -1234,10 +1234,10 @@ export const DashboardWindow: React.FC = () => {
             error={ocrError}
             onClose={() => setOcrOpen(false)}
             onCopy={(text) => {
-              void window.snapaura.copyText(text, false);
+              void window.snapyra.copyText(text, false);
               showToast('已复制识别文本到剪贴板');
             }}
-            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+            onOpenUrl={(url) => void window.snapyra.openExternalUrl(url)}
           />
         </Suspense>
       )}

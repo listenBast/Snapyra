@@ -84,7 +84,7 @@ pub async fn capture_complete_save(
     } else {
         "png"
     };
-    let default_name = format!("SnapAura_{}.{ext}", now_ms());
+    let default_name = format!("Snapyra_{}.{ext}", now_ms());
 
     let (tx, rx) = std::sync::mpsc::channel();
     let mut dlg = app
@@ -187,8 +187,8 @@ pub async fn capture_run_ocr(
     state: State<'_, SharedState>,
     image_data_url: String,
 ) -> Result<OcrResult, String> {
-    let bytes = if image_data_url.starts_with("snapaura-media://pins/")
-        || image_data_url.starts_with("http://snapaura-media.localhost/pins/")
+    let bytes = if image_data_url.starts_with("snapyra-media://pins/")
+        || image_data_url.starts_with("http://snapyra-media.localhost/pins/")
     {
         let clean = image_data_url.split('?').next().unwrap_or(&image_data_url);
         let fname = std::path::Path::new(clean)
@@ -349,7 +349,7 @@ pub async fn record_save_as(
         });
     }
     let dir = state.lock().unwrap().settings.auto_save_dir.clone();
-    let default_name = format!("SnapAura_Rec_{}.{format}", now_ms());
+    let default_name = format!("Snapyra_Rec_{}.{format}", now_ms());
     let (tx, rx) = std::sync::mpsc::channel();
     let mut dlg = app.dialog().file().set_file_name(&default_name);
     if format == "gif" {
@@ -391,7 +391,7 @@ pub async fn record_export_gif(
         });
     }
     let dir = state.lock().unwrap().settings.auto_save_dir.clone();
-    let default_name = format!("SnapAura_{}.gif", now_ms());
+    let default_name = format!("Snapyra_{}.gif", now_ms());
     let (tx, rx) = std::sync::mpsc::channel();
     let mut dlg = app
         .dialog()
@@ -499,7 +499,7 @@ pub fn pin_update_image(
         let mut g = state.lock().unwrap();
         let existing_path = g.pins.get(&id).and_then(|p| p.image_file_path.clone());
         let next_url = if let Some(ref bytes) = raw_bytes {
-            let filename = format!("snapaura-pin-{id}.png");
+            let filename = format!("snapyra-pin-{id}.png");
             let file_path = existing_path.unwrap_or_else(|| std::env::temp_dir().join(&filename));
             if fs::write(&file_path, bytes).is_ok() {
                 g.pin_files.insert(filename.clone(), file_path.clone());
@@ -1202,7 +1202,7 @@ fn parse_semver(v: &str) -> (u32, u32, u32) {
 #[tauri::command]
 pub async fn system_check_update(app: AppHandle) -> UpdateCheckResult {
     let current = app.package_info().version.to_string();
-    let fallback_url = "https://github.com/listenBast/SnapAura/releases".to_string();
+    let fallback_url = "https://github.com/listenBast/Snapyra/releases".to_string();
 
     tauri::async_runtime::spawn_blocking(move || {
         let curl_bin = if cfg!(target_os = "windows") {
@@ -1210,7 +1210,7 @@ pub async fn system_check_update(app: AppHandle) -> UpdateCheckResult {
         } else {
             "curl"
         };
-        let output = std::process::Command::new(curl_bin)
+        let output = crate::platform::hidden_command(curl_bin)
             .args([
                 "-sSL",
                 "--max-time",
@@ -1218,8 +1218,8 @@ pub async fn system_check_update(app: AppHandle) -> UpdateCheckResult {
                 "-H",
                 "Accept: application/vnd.github+json",
                 "-H",
-                "User-Agent: SnapAura",
-                "https://api.github.com/repos/listenBast/SnapAura/releases/latest",
+                "User-Agent: Snapyra",
+                "https://api.github.com/repos/listenBast/Snapyra/releases/latest",
             ])
             .output();
 
@@ -1288,7 +1288,7 @@ pub async fn system_check_update(app: AppHandle) -> UpdateCheckResult {
         current_version: "1.0.0".into(),
         latest_version: "1.0.0".into(),
         has_update: false,
-        release_url: "https://github.com/listenBast/SnapAura/releases".into(),
+        release_url: "https://github.com/listenBast/Snapyra/releases".into(),
         error: Some("检查更新中断".into()),
     })
 }

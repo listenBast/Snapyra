@@ -225,7 +225,7 @@ mod inner {
     unsafe fn register_classes() {
         REGISTER.call_once(|| {
             if let Some(ns_object) = AnyClass::get("NSObject") {
-                if let Some(mut b) = ClassBuilder::new("SnapAuraHudTarget", ns_object) {
+                if let Some(mut b) = ClassBuilder::new("SnapyraHudTarget", ns_object) {
                     b.add_method(
                         sel!(onHudAction:),
                         hud_action as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
@@ -234,7 +234,7 @@ mod inner {
                 }
             }
             if let Some(effect) = AnyClass::get("NSVisualEffectView") {
-                if let Some(mut b) = ClassBuilder::new("SnapAuraHudPill", effect) {
+                if let Some(mut b) = ClassBuilder::new("SnapyraHudPill", effect) {
                     b.add_method(
                         sel!(mouseDown:),
                         pill_mouse_down as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
@@ -251,7 +251,7 @@ mod inner {
                 }
             }
             if let Some(button) = AnyClass::get("NSButton") {
-                if let Some(mut b) = ClassBuilder::new("SnapAuraHudButton", button) {
+                if let Some(mut b) = ClassBuilder::new("SnapyraHudButton", button) {
                     b.add_method(
                         sel!(acceptsFirstMouse:),
                         accepts_first_mouse as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool,
@@ -259,7 +259,7 @@ mod inner {
                     b.register();
                 }
             }
-            if let Some(cls) = AnyClass::get("SnapAuraHudTarget") {
+            if let Some(cls) = AnyClass::get("SnapyraHudTarget") {
                 let obj: *mut AnyObject = msg_send![cls, new];
                 let _ = TARGET_OBJ.set(obj as usize);
             }
@@ -305,7 +305,7 @@ mod inner {
         tag: isize,
         tooltip: &str,
     ) -> *mut AnyObject {
-        let cls = AnyClass::get("SnapAuraHudButton")
+        let cls = AnyClass::get("SnapyraHudButton")
             .or_else(|| AnyClass::get("NSButton"))
             .unwrap();
         let alloc: *mut AnyObject = msg_send![cls, alloc];
@@ -382,7 +382,7 @@ mod inner {
         let behavior: usize = CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY | STATIONARY;
         let _: () = msg_send![panel, setCollectionBehavior: behavior];
 
-        let pill_cls = AnyClass::get("SnapAuraHudPill").or_else(|| AnyClass::get("NSVisualEffectView"))?;
+        let pill_cls = AnyClass::get("SnapyraHudPill").or_else(|| AnyClass::get("NSVisualEffectView"))?;
         let pill_frame = rect(0.0, 0.0, pw, ph);
         let pill_alloc: *mut AnyObject = msg_send![pill_cls, alloc];
         let pill: *mut AnyObject = msg_send![pill_alloc, initWithFrame: pill_frame];

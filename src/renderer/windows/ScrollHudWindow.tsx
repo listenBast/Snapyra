@@ -8,8 +8,8 @@ export const ScrollHudWindow: React.FC = () => {
   const dragRef = useRef<{ screenX: number; screenY: number } | null>(null);
 
   useEffect(() => {
-    void window.snapaura.getScrollCaptureState().then(setState);
-    return window.snapaura.onScrollCaptureStateChanged(setState);
+    void window.snapyra.getScrollCaptureState().then(setState);
+    return window.snapyra.onScrollCaptureStateChanged(setState);
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -25,7 +25,7 @@ export const ScrollHudWindow: React.FC = () => {
     const dy = e.screenY - dragRef.current.screenY;
     if (dx !== 0 || dy !== 0) {
       dragRef.current = { screenX: e.screenX, screenY: e.screenY };
-      window.snapaura.moveScrollHudBy(dx, dy);
+      window.snapyra.moveScrollHudBy(dx, dy);
     }
   };
 
@@ -42,7 +42,7 @@ export const ScrollHudWindow: React.FC = () => {
     if (finishing) return;
     setFinishing(true);
     try {
-      await window.snapaura.finishScrollCapture(action);
+      await window.snapyra.finishScrollCapture(action);
     } finally {
       setFinishing(false);
     }
@@ -94,7 +94,7 @@ export const ScrollHudWindow: React.FC = () => {
           <button
             type="button"
             disabled={finishing}
-            onClick={() => void window.snapaura.cancelScrollCapture()}
+            onClick={() => void window.snapyra.cancelScrollCapture()}
             title="取消"
             className="w-7 h-7 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 flex items-center justify-center cursor-pointer transition-colors duration-100"
           >

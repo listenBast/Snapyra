@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { SnapAuraAPI } from '../shared/api';
+import type { SnapyraAPI } from '../shared/api';
 import type {
   AppSettings,
   CaptureMode,
@@ -35,14 +35,14 @@ function createTauriEventSub<T>(eventName: string, cb: (payload: T) => void): ()
 }
 
 /**
- * Installs `window.snapaura` backed by Rust Tauri v2 commands & events.
+ * Installs `window.snapyra` backed by Rust Tauri v2 commands & events.
  */
 export function initRuntimeBridge(): void {
   if (typeof window === 'undefined') return;
-  if (window.snapaura) return;
+  if (window.snapyra) return;
   if (!('__TAURI_INTERNALS__' in window)) return;
 
-  const tauriApi: SnapAuraAPI = {
+  const tauriApi: SnapyraAPI = {
     // Capture
     startCapture: (mode: CaptureMode = 'standard', hideDashboard = true) =>
       invoke<boolean>('capture_start', { mode, hideDashboard }),
@@ -204,7 +204,7 @@ export function initRuntimeBridge(): void {
     checkForUpdate: () => invoke<UpdateCheckResult>('system_check_update'),
   };
 
-  window.snapaura = tauriApi;
+  window.snapyra = tauriApi;
 
   // Enable native window dragging & double-click zoom on any `.app-drag` header in Tauri v2
   document.addEventListener('mousedown', (e) => {

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -112,7 +112,7 @@ export const CaptureOverlay: React.FC = () => {
   // Load session payload & screenshot image
   useEffect(() => {
     if (!sessionId) return;
-    window.snapaura.getCaptureSession(sessionId, displayId).then((payload) => {
+    window.snapyra.getCaptureSession(sessionId, displayId).then((payload) => {
       if (!payload) return;
       setSession(payload);
       if (payload.mode === 'record') {
@@ -130,7 +130,7 @@ export const CaptureOverlay: React.FC = () => {
       img.onerror = () => {
         if (!overlayRevealedRef.current) {
           overlayRevealedRef.current = true;
-          window.snapaura.notifyCaptureReady();
+          window.snapyra.notifyCaptureReady();
         }
       };
       img.src = payload.imageDataUrl;
@@ -152,7 +152,7 @@ export const CaptureOverlay: React.FC = () => {
     if (!imageEl || overlayRevealedRef.current) return;
     overlayRevealedRef.current = true;
     const t = window.setTimeout(() => {
-      window.snapaura.notifyCaptureReady();
+      window.snapyra.notifyCaptureReady();
     }, 16);
     return () => window.clearTimeout(t);
   }, [imageEl]);
@@ -342,7 +342,7 @@ export const CaptureOverlay: React.FC = () => {
   const handleCompleteCopy = useCallback(async () => {
     const exported = renderExportDataUrl();
     if (!exported || !session) return;
-    await window.snapaura.completeCaptureCopy({
+    await window.snapyra.completeCaptureCopy({
       imageDataUrl: exported.dataUrl,
       scaleFactor: session.scaleFactor,
       sourceApp: selectedSourceApp,
@@ -353,7 +353,7 @@ export const CaptureOverlay: React.FC = () => {
   const handleCompleteSave = useCallback(async () => {
     const exported = renderExportDataUrl();
     if (!exported || !session) return;
-    await window.snapaura.completeCaptureSave({
+    await window.snapyra.completeCaptureSave({
       imageDataUrl: exported.dataUrl,
       scaleFactor: session.scaleFactor,
       sourceApp: selectedSourceApp,
@@ -364,7 +364,7 @@ export const CaptureOverlay: React.FC = () => {
   const handleCompletePin = useCallback(async () => {
     const exported = renderExportDataUrl();
     if (!exported || !session || !selection) return;
-    await window.snapaura.completeCapturePin({
+    await window.snapyra.completeCapturePin({
       imageDataUrl: exported.dataUrl,
       width: exported.physW,
       height: exported.physH,
@@ -382,7 +382,7 @@ export const CaptureOverlay: React.FC = () => {
       showToast('录屏区域过小，请框选至少 24×24 像素');
       return;
     }
-    await window.snapaura.startRecording({
+    await window.snapyra.startRecording({
       displayId: session.displayId,
       displayBounds: session.displayBounds,
       scaleFactor: session.scaleFactor,
@@ -412,7 +412,7 @@ export const CaptureOverlay: React.FC = () => {
       showToast('长截屏区域过小');
       return;
     }
-    await window.snapaura.startScrollCapture({
+    await window.snapyra.startScrollCapture({
       displayBounds: session.displayBounds,
       scaleFactor: session.scaleFactor,
       region: selection,
@@ -429,7 +429,7 @@ export const CaptureOverlay: React.FC = () => {
       setOcrError(null);
       setOcrResult(null);
       try {
-        const res = await window.snapaura.runOcr(exported.dataUrl);
+        const res = await window.snapyra.runOcr(exported.dataUrl);
         setOcrResult(res);
       } catch (err) {
         setOcrError((err as Error).message || 'OCR 引擎调用失败');
@@ -470,7 +470,7 @@ export const CaptureOverlay: React.FC = () => {
         setActiveTool(null);
         setSelectedAnnId(null);
       } else {
-        void window.snapaura.cancelCapture();
+        void window.snapyra.cancelCapture();
       }
       return;
     }
@@ -620,7 +620,7 @@ export const CaptureOverlay: React.FC = () => {
         if (ocrOpen) {
           setOcrOpen(false);
         } else {
-          void window.snapaura.cancelCapture();
+          void window.snapyra.cancelCapture();
         }
         return;
       }
@@ -651,9 +651,9 @@ export const CaptureOverlay: React.FC = () => {
             : colorFormat === 'rgb'
               ? cursorColor.rgb
               : cursorColor.hsl;
-        void window.snapaura.copyText(val, false);
+        void window.snapyra.copyText(val, false);
         showToast(`已复制色值 ${val}`);
-        setTimeout(() => void window.snapaura.cancelCapture(), 380);
+        setTimeout(() => void window.snapyra.cancelCapture(), 380);
         return;
       }
 
@@ -774,22 +774,55 @@ export const CaptureOverlay: React.FC = () => {
     showToast,
   ]);
 
-  // Compute toolbar position so it never goes off-screen
+  // Measure actual rendered toolbar dimensions so edit & action bars stay side-by-side
+  // and never clip outside the viewport even when the selection touches the bottom edge.
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarSize, setToolbarSize] = useState<{ w: number; h: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.ceil(el.offsetWidth);
+      const h = Math.ceil(el.offsetHeight);
+      if (w > 0 && h > 0) {
+        setToolbarSize((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [overlayMode, activeTool, Boolean(selection), isDraggingSelect, recFormat]);
+
+  // Compute toolbar position so it never wraps unexpectedly or goes off-screen
   const toolbarPos = useMemo(() => {
     if (!selection) return null;
-    const barEstW = overlayMode === 'record' ? 560 : 660;
-    const barEstH = overlayMode === 'screenshot' && activeTool ? 96 : 52;
-    let left = selection.x + selection.width - barEstW;
-    left = Math.max(12, Math.min(viewW - barEstW - 12, left));
+    const estW = overlayMode === 'record' ? 560 : 880;
+    const estH = overlayMode === 'screenshot' && activeTool ? 98 : 48;
+    const barW = Math.min(viewW - 24, toolbarSize?.w ?? estW);
+    const barH = toolbarSize?.h ?? estH;
+    const margin = 12;
+
+    let left = selection.x + selection.width - barW;
+    left = Math.max(margin, Math.min(Math.max(margin, viewW - barW - margin), left));
+
+    // Prefer right below selection; flip above selection if tight; otherwise pin safely inside viewport
     let top = selection.y + selection.height + 10;
-    if (top + barEstH > viewH - 12) {
-      top = selection.y - barEstH - 10;
+    if (top + barH > viewH - margin) {
+      const above = selection.y - barH - 10;
+      if (above >= margin) {
+        top = above;
+      } else {
+        top = selection.y + selection.height - barH - margin;
+      }
     }
-    if (top < 12) {
-      top = Math.max(12, selection.y + selection.height - barEstH - 12);
-    }
+    top = Math.max(margin, Math.min(Math.max(margin, viewH - barH - margin), top));
     return { left, top };
-  }, [selection, overlayMode, activeTool, viewW, viewH]);
+  }, [selection, overlayMode, activeTool, viewW, viewH, toolbarSize]);
 
   // Compute magnifier position
   const showLoupe =
@@ -1010,13 +1043,14 @@ export const CaptureOverlay: React.FC = () => {
       {/* Floating Capture / Record Action Toolbar */}
       {selection && !isDraggingSelect && toolbarPos && (
         <div
+          ref={toolbarRef}
           className="fixed z-30 flex flex-col items-end gap-1.5"
-          style={{ left: toolbarPos.left, top: toolbarPos.top }}
+          style={{ left: toolbarPos.left, top: toolbarPos.top, maxWidth: Math.max(320, viewW - 24) }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {overlayMode === 'record' ? (
             /* Unified Compact Screen Recording Control Bar */
-            <div className="glass-panel rounded-xl px-2 py-1.5 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 flex-wrap">
+            <div className="glass-panel rounded-xl px-2 py-1.5 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
               {/* Format: MP4 / GIF */}
               <div className="flex items-center bg-slate-900/8 dark:bg-white/8 rounded-lg p-0.5">
                 {(['mp4', 'gif'] as const).map((fmt) => (
@@ -1109,7 +1143,7 @@ export const CaptureOverlay: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => void window.snapaura.cancelCapture()}
+                onClick={() => void window.snapyra.cancelCapture()}
                 title="取消 (Esc)"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
               >
@@ -1128,7 +1162,7 @@ export const CaptureOverlay: React.FC = () => {
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              <div className={`flex items-center gap-1.5 justify-end ${viewW < 920 ? 'flex-wrap' : 'flex-nowrap whitespace-nowrap'}`}>
                 <AnnotationToolbar
                   activeTool={activeTool ?? 'select'}
                   onSelectTool={(t) => setActiveTool((cur) => (cur === t && t !== 'select' ? null : t))}
@@ -1199,7 +1233,7 @@ export const CaptureOverlay: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => void window.snapaura.cancelCapture()}
+                    onClick={() => void window.snapyra.cancelCapture()}
                     title="取消 (Esc)"
                     className="p-1.5 rounded-lg text-rose-500 dark:text-rose-400 hover:bg-rose-500/15 dark:hover:bg-rose-500/20 cursor-pointer transition"
                   >
@@ -1288,10 +1322,10 @@ export const CaptureOverlay: React.FC = () => {
             error={ocrError}
             onClose={() => setOcrOpen(false)}
             onCopy={(text) => {
-              void window.snapaura.copyText(text, false);
+              void window.snapyra.copyText(text, false);
               showToast('已复制识别文本到剪贴板');
             }}
-            onOpenUrl={(url) => void window.snapaura.openExternalUrl(url)}
+            onOpenUrl={(url) => void window.snapyra.openExternalUrl(url)}
           />
         </Suspense>
       )}
