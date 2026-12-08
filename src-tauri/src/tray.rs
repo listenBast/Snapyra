@@ -97,6 +97,7 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
                 "quit" => {
                     crate::recording::cancel_recording(app);
+                    crate::scroll_capture::cancel_scroll_capture(app);
                     app.exit(0);
                 }
                 _ => {}

@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::platform::{
-    generate_id, make_thumbnail_data_url, media_url_for_filename, now_ms,
+    data_url_to_bytes, generate_id, make_thumbnail_data_url, media_url_for_filename, now_ms,
+    thumb_url_for_filename,
 };
 use crate::types::{
     AppSettings, BarcodeItem, CaptureSessionPayload, HistoryItem, PinPayload, PinSummary,
@@ -41,10 +42,12 @@ pub struct AppStateInner {
     pub settings: AppSettings,
     pub history: Vec<HistoryItem>,
     pub capture_sessions: HashMap<String, CaptureSessionPayload>,
+    pub capture_files: HashMap<String, PathBuf>,
     pub capture_labels: Vec<String>,
     pub pins: HashMap<String, ManagedPin>,
     pub all_pins_hidden: bool,
     pub recording: Option<ActiveRecording>,
+    pub scroll_capture: Option<crate::scroll_capture::ActiveScrollSession>,
     pub recording_previews: HashMap<String, RecordingResult>,
     pub shortcut_statuses: Vec<ShortcutStatus>,
     pub capture_verified_ok: bool,
@@ -78,28 +81,57 @@ impl AppStateInner {
         }
 
         let history_index = history_dir.join("index.json");
+        let thumbs_dir = history_dir.join("thumbs");
+        let _ = fs::create_dir_all(&thumbs_dir);
+        let mut migrated_thumbs = false;
         let history: Vec<HistoryItem> = fs::read_to_string(&history_index)
             .ok()
             .and_then(|s| serde_json::from_str::<Vec<HistoryItem>>(&s).ok())
             .unwrap_or_default()
             .into_iter()
             .filter(|i| Path::new(&i.file_path).exists())
+            .map(|mut item| {
+                // Migrate legacy base64 thumbnails out of index.json into standalone JPEG files
+                if item.thumbnail_data_url.starts_with("data:image/jpeg")
+                    || item.thumbnail_data_url.starts_with("data:image/png")
+                {
+                    if let Ok(raw) = data_url_to_bytes(&item.thumbnail_data_url) {
+                        let ext = if item.thumbnail_data_url.starts_with("data:image/png") {
+                            "png"
+                        } else {
+                            "jpg"
+                        };
+                        let thumb_name = format!("{}.{ext}", item.id);
+                        if fs::write(thumbs_dir.join(&thumb_name), raw).is_ok() {
+                            item.thumbnail_data_url = thumb_url_for_filename(&thumb_name);
+                            migrated_thumbs = true;
+                        }
+                    }
+                }
+                item
+            })
             .collect();
 
-        Self {
+        let state = Self {
             data_dir,
             history_dir,
             settings,
             history,
             capture_sessions: HashMap::new(),
+            capture_files: HashMap::new(),
             capture_labels: Vec::new(),
             pins: HashMap::new(),
             all_pins_hidden: false,
             recording: None,
+            scroll_capture: None,
             recording_previews: HashMap::new(),
             shortcut_statuses: Vec::new(),
             capture_verified_ok: false,
+        };
+        if migrated_thumbs {
+            state.save_history();
         }
+        state
     }
 
     pub fn save_settings(&self) {
@@ -131,7 +163,8 @@ impl AppStateInner {
         let _ = fs::create_dir_all(&self.history_dir);
         let _ = fs::write(&file_path, png_bytes);
 
-        let (thumb, w, h) = make_thumbnail_data_url(png_bytes, 380);
+        let (thumb_data, w, h) = make_thumbnail_data_url(png_bytes, 380);
+        let thumb_url = self.store_thumbnail_from_data_url(&id, &thumb_data);
         let item = HistoryItem {
             id,
             created_at: now_ms(),
@@ -140,7 +173,7 @@ impl AppStateInner {
             height: h,
             file_path: file_path.to_string_lossy().to_string(),
             media_url: Some(media_url_for_filename(&filename)),
-            thumbnail_data_url: thumb,
+            thumbnail_data_url: thumb_url,
             duration_sec: None,
             size_bytes: Some(png_bytes.len() as u64),
             ocr_text,
@@ -172,6 +205,7 @@ impl AppStateInner {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("recording.mp4");
+        let thumb_url = self.store_thumbnail_from_data_url(&id, &thumbnail_data_url);
         let item = HistoryItem {
             id,
             created_at: now_ms(),
@@ -180,7 +214,7 @@ impl AppStateInner {
             height,
             file_path: file_path.to_string_lossy().to_string(),
             media_url: Some(media_url_for_filename(filename)),
-            thumbnail_data_url,
+            thumbnail_data_url: thumb_url,
             duration_sec: Some(duration_sec),
             size_bytes: Some(size_bytes),
             ocr_text: None,
@@ -211,11 +245,57 @@ impl AppStateInner {
         false
     }
 
+    fn store_thumbnail_from_data_url(&self, id: &str, data_url: &str) -> String {
+        if data_url.starts_with("data:image/jpeg") || data_url.starts_with("data:image/png") {
+            let ext = if data_url.starts_with("data:image/png") {
+                "png"
+            } else {
+                "jpg"
+            };
+            if let Ok(raw) = data_url_to_bytes(data_url) {
+                let thumbs_dir = self.history_dir.join("thumbs");
+                let _ = fs::create_dir_all(&thumbs_dir);
+                let name = format!("{id}.{ext}");
+                if fs::write(thumbs_dir.join(&name), raw).is_ok() {
+                    return thumb_url_for_filename(&name);
+                }
+            }
+        }
+        data_url.to_string()
+    }
+
+    pub fn remove_history_files(&self, item: &HistoryItem) {
+        let _ = fs::remove_file(&item.file_path);
+        let thumbs_dir = self.history_dir.join("thumbs");
+        let _ = fs::remove_file(thumbs_dir.join(format!("{}.jpg", item.id)));
+        let _ = fs::remove_file(thumbs_dir.join(format!("{}.png", item.id)));
+    }
+
     fn trim_history(&mut self) {
+        const MAX_HISTORY_BYTES: u64 = 500 * 1024 * 1024; // 500 MB soft cap
         let max_items = self.settings.history_max_items.max(10);
         while self.history.len() > max_items {
             if let Some(removed) = self.history.pop() {
-                let _ = fs::remove_file(&removed.file_path);
+                self.remove_history_files(&removed);
+            }
+        }
+        // Evict oldest items beyond 500 MB total media size (always keep at least 5 newest)
+        let mut total_bytes: u64 = self
+            .history
+            .iter()
+            .map(|i| {
+                i.size_bytes.unwrap_or_else(|| {
+                    fs::metadata(&i.file_path).map(|m| m.len()).unwrap_or(0)
+                })
+            })
+            .sum();
+        while total_bytes > MAX_HISTORY_BYTES && self.history.len() > 5 {
+            if let Some(removed) = self.history.pop() {
+                let sz = removed.size_bytes.unwrap_or_else(|| {
+                    fs::metadata(&removed.file_path).map(|m| m.len()).unwrap_or(0)
+                });
+                total_bytes = total_bytes.saturating_sub(sz);
+                self.remove_history_files(&removed);
             }
         }
     }

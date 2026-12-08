@@ -13,9 +13,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::macos_ext;
 use crate::platform::{
-    capture_display, copy_image_bytes_to_clipboard, copy_text_to_clipboard, data_url_to_bytes,
-    detect_system_theme, generate_id, list_windows, make_thumbnail_data_url, now_ms,
-    parse_hex_or_rgb_color, read_clipboard,
+    capture_display_to_file, capture_url_for_filename, copy_image_bytes_to_clipboard,
+    copy_text_to_clipboard, data_url_to_bytes, detect_system_theme, generate_id, list_windows,
+    make_thumbnail_data_url, now_ms, parse_hex_or_rgb_color, read_clipboard,
 };
 use crate::state::{emit_pins_updated, ManagedPin, SharedState};
 use crate::types::{
@@ -146,15 +146,19 @@ pub fn open_dashboard(app: &AppHandle) {
 
 pub fn close_all_captures(app: &AppHandle) {
     let state = app.state::<SharedState>();
-    let labels = {
+    let (labels, old_files) = {
         let mut g = state.lock().unwrap();
         g.capture_sessions.clear();
-        std::mem::take(&mut g.capture_labels)
+        let files: Vec<PathBuf> = g.capture_files.drain().map(|(_, p)| p).collect();
+        (std::mem::take(&mut g.capture_labels), files)
     };
     for label in labels {
         if let Some(w) = app.get_webview_window(&label) {
             let _ = w.destroy();
         }
+    }
+    for p in old_files {
+        let _ = fs::remove_file(p);
     }
 }
 
@@ -162,6 +166,9 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
     if crate::recording::is_recording(app) {
         let _ = crate::recording::stop_recording(app).await;
         return Ok(true);
+    }
+    if crate::scroll_capture::is_scroll_capturing(app) {
+        crate::scroll_capture::cancel_scroll_capture(app);
     }
 
     close_all_captures(app);
@@ -186,18 +193,20 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
     let all_count = monitors.len();
     let session_id = generate_id("sess");
 
+    // Run window-list detection in parallel with screen capture to shave ~40ms off launch time
     let my_pid = std::process::id();
-    let windows: Vec<DetectedWindow> = if settings.auto_detect_windows {
-        list_windows(app, my_pid)
-    } else {
-        vec![]
-    };
-    if windows.iter().any(|w| w.pid != my_pid as i64 && !w.title.trim().is_empty()) {
-        state.lock().unwrap().capture_verified_ok = true;
-    }
+    let app_for_win = app.clone();
+    let auto_detect = settings.auto_detect_windows;
+    let win_handle = std::thread::spawn(move || {
+        if auto_detect {
+            list_windows(&app_for_win, my_pid)
+        } else {
+            vec![]
+        }
+    });
 
-    let mut primary_label: Option<String> = None;
-
+    // Capture all monitors straight to temp PNGs (zero Base64 encoding, zero 16MB JSON IPC!)
+    let mut captured_monitors = Vec::with_capacity(monitors.len());
     for (idx, mon) in monitors.iter().enumerate() {
         let scale = mon.scale_factor();
         let pos = mon.position();
@@ -210,7 +219,7 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
         };
         let display_id = (idx as u32) + 1;
 
-        let (data_url, img_w, img_h) = match capture_display(&bounds, scale, all_count) {
+        let (filename, file_path, img_w, img_h) = match capture_display_to_file(&bounds, scale, all_count) {
             Ok(res) => res,
             Err(err) => {
                 close_all_captures(app);
@@ -220,6 +229,20 @@ pub async fn start_capture(app: &AppHandle, mode: &str, hide_dashboard: bool) ->
                 return Err(err);
             }
         };
+        let stream_url = capture_url_for_filename(&filename);
+        state.lock().unwrap().capture_files.insert(filename, file_path);
+        captured_monitors.push((idx, mon, scale, bounds, display_id, stream_url, img_w, img_h));
+    }
+
+    let windows: Vec<DetectedWindow> = win_handle.join().unwrap_or_default();
+    if windows.iter().any(|w| w.pid != my_pid as i64 && !w.title.trim().is_empty()) {
+        state.lock().unwrap().capture_verified_ok = true;
+    }
+
+    let mut primary_label: Option<String> = None;
+
+    for (idx, mon, scale, bounds, display_id, data_url, img_w, img_h) in captured_monitors {
+        let pos = mon.position();
 
         let local_windows: Vec<DetectedWindow> = windows
             .iter()

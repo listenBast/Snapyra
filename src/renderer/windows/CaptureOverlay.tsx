@@ -5,6 +5,7 @@ import {
   Download,
   Mic,
   MousePointer,
+  MoveVertical,
   Pin,
   Sparkles,
   Timer,
@@ -26,7 +27,12 @@ import type {
   Rect,
 } from '@shared/types';
 import { AnnotationCanvas } from '../components/AnnotationCanvas';
-import { AnnotationToolbar, type ToolStyleState } from '../components/AnnotationToolbar';
+import {
+  AnnotationToolbar,
+  loadSavedToolStyle,
+  saveToolStyle,
+  type ToolStyleState,
+} from '../components/AnnotationToolbar';
 import { OcrModal } from '../components/OcrModal';
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -77,15 +83,7 @@ export const CaptureOverlay: React.FC = () => {
   const [historyStack, setHistoryStack] = useState<Annotation[][]>([[]]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
-  const [toolStyle, setToolStyle] = useState<ToolStyleState>({
-    color: '#EF4444',
-    strokeWidth: 4,
-    fontSize: 18,
-    filled: false,
-    textBg: false,
-    mosaicStyle: 'pixelate',
-    mosaicIntensity: 12,
-  });
+  const [toolStyle, setToolStyle] = useState<ToolStyleState>(() => loadSavedToolStyle());
 
   // OCR modal state
   const [ocrOpen, setOcrOpen] = useState(false);
@@ -122,6 +120,7 @@ export const CaptureOverlay: React.FC = () => {
       setRecCursor(payload.settings.recordShowCursor ?? true);
       setRecCountdown(payload.settings.recordCountdown ? 3 : 0);
       const img = new Image();
+      img.crossOrigin = 'anonymous';
       img.onload = () => {
         setImageEl(img);
         const pCanvas = document.createElement('canvas');
@@ -304,7 +303,8 @@ export const CaptureOverlay: React.FC = () => {
     setHistoryIdx(nextIdx);
     setAnnotations(historyStack[nextIdx] ?? []);
     setSelectedAnnId(null);
-  }, [historyIdx, historyStack]);
+    showToast('已撤销');
+  }, [historyIdx, historyStack, showToast]);
 
   const handleRedo = useCallback(() => {
     if (historyIdx >= historyStack.length - 1) return;
@@ -312,7 +312,8 @@ export const CaptureOverlay: React.FC = () => {
     setHistoryIdx(nextIdx);
     setAnnotations(historyStack[nextIdx] ?? []);
     setSelectedAnnId(null);
-  }, [historyIdx, historyStack]);
+    showToast('已重做');
+  }, [historyIdx, historyStack, showToast]);
 
   const handleDeleteSelected = useCallback(() => {
     if (!selectedAnnId) return;
@@ -323,10 +324,14 @@ export const CaptureOverlay: React.FC = () => {
     setSelectedAnnId(null);
   }, [selectedAnnId, annotations, updateAnnotations]);
 
-  // Apply style changes to selected annotation too!
+  // Apply style changes to selected annotation too & persist for next capture!
   const handleStyleChange = useCallback(
     (patch: Partial<ToolStyleState>) => {
-      setToolStyle((prev) => ({ ...prev, ...patch }));
+      setToolStyle((prev) => {
+        const next = { ...prev, ...patch };
+        saveToolStyle(next);
+        return next;
+      });
       if (selectedAnnId) {
         const updated = annotations.map((ann) => {
           if (ann.id !== selectedAnnId) return ann;
@@ -419,6 +424,20 @@ export const CaptureOverlay: React.FC = () => {
     selectedSourceApp,
     showToast,
   ]);
+
+  const handleStartScrollCapture = useCallback(async () => {
+    if (!selection || !session) return;
+    if (selection.width < 60 || selection.height < 80) {
+      showToast('长截屏区域过小');
+      return;
+    }
+    await window.snapaura.startScrollCapture({
+      displayBounds: session.displayBounds,
+      scaleFactor: session.scaleFactor,
+      region: selection,
+      sourceApp: selectedSourceApp,
+    });
+  }, [selection, session, selectedSourceApp, showToast]);
 
   const handleRunOcr = useCallback(
     async (rectOverride?: Rect) => {
@@ -939,6 +958,7 @@ export const CaptureOverlay: React.FC = () => {
             onChangeAnnotations={updateAnnotations}
             activeTool={activeTool ?? 'select'}
             style={toolStyle}
+            onChangeStyle={handleStyleChange}
             selectedId={selectedAnnId}
             onSelectId={setSelectedAnnId}
             interactive={activeTool !== null}
@@ -1104,6 +1124,16 @@ export const CaptureOverlay: React.FC = () => {
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>OCR</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleStartScrollCapture()}
+                    title="滚动长截屏"
+                    className="px-2 py-1.5 rounded-lg text-xs text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/15 dark:hover:bg-indigo-500/20 flex items-center gap-1 cursor-pointer transition-colors duration-100"
+                  >
+                    <MoveVertical className="w-3.5 h-3.5" />
+                    <span>长截屏</span>
                   </button>
 
                   <button

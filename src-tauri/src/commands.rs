@@ -15,7 +15,8 @@ use crate::types::{
     AppSettings, CaptureCopyPayload, CapturePinPayload, CaptureSessionPayload,
     ClipboardPinResponse, CreateImagePinParams, GifSaveResponse, HistoryItem, OcrResult,
     PinCreatedResponse, PinPayload, PinSummary, RecordingLiveState, RecordingResult, Rect,
-    SaveResponse, StartRecordingOptions, SystemInfo,
+    SaveResponse, ScrollCaptureLiveState, StartRecordingOptions, StartScrollCaptureOptions,
+    SystemInfo, UpdateCheckResult,
 };
 use crate::windows_mgr::{
     apply_autostart, apply_theme, close_all_captures, create_image_pin, create_pin_from_clipboard,
@@ -251,6 +252,51 @@ pub fn record_hud_move_by(app: AppHandle, dx: f64, dy: f64) {
     crate::recording::move_hud_by(&app, dx, dy);
 }
 
+// ---------------- Scrolling Long Screenshot ----------------
+
+#[tauri::command]
+pub async fn scroll_start(
+    app: AppHandle,
+    opts: StartScrollCaptureOptions,
+) -> Result<bool, String> {
+    close_all_captures(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::scroll_capture::start_scroll_capture(&app, opts)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn scroll_finish(app: AppHandle, action: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::scroll_capture::finish_scroll_capture(&app, &action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn scroll_cancel(app: AppHandle) -> bool {
+    crate::scroll_capture::cancel_scroll_capture(&app);
+    true
+}
+
+#[tauri::command]
+pub fn scroll_get_state(state: State<SharedState>) -> Option<ScrollCaptureLiveState> {
+    state
+        .lock()
+        .unwrap()
+        .scroll_capture
+        .as_ref()
+        .map(|s| s.live_state.clone())
+}
+
+#[tauri::command]
+pub fn scroll_hud_move_by(app: AppHandle, dx: f64, dy: f64) {
+    crate::scroll_capture::move_scroll_hud_by(&app, dx, dy);
+}
+
 #[tauri::command]
 pub fn record_preview_get(state: State<SharedState>, id: String) -> Option<RecordingResult> {
     state.lock().unwrap().recording_previews.get(&id).cloned()
@@ -370,7 +416,7 @@ pub fn record_delete(app: AppHandle, state: State<SharedState>, id: String) -> b
         g.recording_previews.remove(&id);
         if let Some(pos) = g.history.iter().position(|i| i.id == id) {
             let item = g.history.remove(pos);
-            let _ = fs::remove_file(&item.file_path);
+            g.remove_history_files(&item);
             g.save_history();
             true
         } else {
@@ -787,7 +833,7 @@ pub fn history_delete(app: AppHandle, state: State<SharedState>, id: String) -> 
         let mut g = state.lock().unwrap();
         if let Some(pos) = g.history.iter().position(|i| i.id == id) {
             let item = g.history.remove(pos);
-            let _ = fs::remove_file(&item.file_path);
+            g.remove_history_files(&item);
             g.save_history();
             true
         } else {
@@ -804,8 +850,9 @@ pub fn history_delete(app: AppHandle, state: State<SharedState>, id: String) -> 
 pub fn history_clear(app: AppHandle, state: State<SharedState>) -> bool {
     {
         let mut g = state.lock().unwrap();
-        for item in g.history.drain(..) {
-            let _ = fs::remove_file(&item.file_path);
+        let items: Vec<HistoryItem> = g.history.drain(..).collect();
+        for item in &items {
+            g.remove_history_files(item);
         }
         g.save_history();
     }
@@ -1011,7 +1058,12 @@ pub fn settings_update(
 
 #[tauri::command]
 pub fn theme_get_resolved(app: AppHandle) -> String {
-    resolve_theme(&app)
+    let resolved = resolve_theme(&app);
+    let bg = crate::windows_mgr::theme_window_bg(&resolved);
+    if let Some(dash) = app.get_webview_window(crate::windows_mgr::DASHBOARD_LABEL) {
+        let _ = dash.set_background_color(Some(bg));
+    }
+    resolved
 }
 
 #[tauri::command]
@@ -1079,4 +1131,114 @@ pub fn dashboard_show(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn app_relaunch(app: AppHandle) {
     app.restart();
+}
+
+fn parse_semver(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
+    let mut parts = clean.split('.').map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+pub async fn system_check_update(app: AppHandle) -> UpdateCheckResult {
+    let current = app.package_info().version.to_string();
+    let fallback_url = "https://github.com/listenBast/SnapAura/releases".to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let curl_bin = if cfg!(target_os = "windows") {
+            "curl.exe"
+        } else {
+            "curl"
+        };
+        let output = std::process::Command::new(curl_bin)
+            .args([
+                "-sSL",
+                "--max-time",
+                "8",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                "User-Agent: SnapAura",
+                "https://api.github.com/repos/listenBast/SnapAura/releases/latest",
+            ])
+            .output();
+
+        let Ok(out) = output else {
+            return UpdateCheckResult {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: fallback_url,
+                error: Some("网络连接失败".into()),
+            };
+        };
+
+        if !out.status.success() {
+            return UpdateCheckResult {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: fallback_url,
+                error: Some("无法连接 GitHub".into()),
+            };
+        }
+
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+            return UpdateCheckResult {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: fallback_url,
+                error: Some("解析版本信息失败".into()),
+            };
+        };
+
+        let tag = val
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('v')
+            .to_string();
+        if tag.is_empty() {
+            return UpdateCheckResult {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: fallback_url,
+                error: Some("暂无发布版本".into()),
+            };
+        }
+        let html_url = val
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(fallback_url);
+        let has_update = parse_semver(&tag) > parse_semver(&current);
+        UpdateCheckResult {
+            current_version: current,
+            latest_version: tag,
+            has_update,
+            release_url: html_url,
+            error: None,
+        }
+    })
+    .await
+    .unwrap_or(UpdateCheckResult {
+        current_version: "1.0.0".into(),
+        latest_version: "1.0.0".into(),
+        has_update: false,
+        release_url: "https://github.com/listenBast/SnapAura/releases".into(),
+        error: Some("检查更新中断".into()),
+    })
 }

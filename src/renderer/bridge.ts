@@ -12,8 +12,11 @@ import type {
   PinSummary,
   RecordingLiveState,
   RecordingResult,
+  ScrollCaptureLiveState,
   StartRecordingOptions,
+  StartScrollCaptureOptions,
   SystemInfo,
+  UpdateCheckResult,
 } from '../shared/types';
 
 function createTauriEventSub<T>(eventName: string, cb: (payload: T) => void): () => void {
@@ -103,6 +106,19 @@ export function initRuntimeBridge(): void {
 
     deleteRecording: (id: string) => invoke<boolean>('record_delete', { id }),
 
+    // Scrolling Long Screenshot
+    startScrollCapture: (opts: StartScrollCaptureOptions) =>
+      invoke<boolean>('scroll_start', { opts }),
+    finishScrollCapture: (action: 'copy' | 'pin') =>
+      invoke<boolean>('scroll_finish', { action }),
+    cancelScrollCapture: () => invoke<boolean>('scroll_cancel'),
+    getScrollCaptureState: () => invoke<ScrollCaptureLiveState | null>('scroll_get_state'),
+    onScrollCaptureStateChanged: (cb) =>
+      createTauriEventSub<ScrollCaptureLiveState | null>('scroll:state-changed', cb),
+    moveScrollHudBy: (dx: number, dy: number) => {
+      void invoke('scroll_hud_move_by', { dx, dy });
+    },
+
     // Pin
     pinFromClipboard: () =>
       invoke<{ created: boolean; kind?: string; id?: string; reason?: string }>(
@@ -181,6 +197,7 @@ export function initRuntimeBridge(): void {
     openPrivacySettings: () => invoke<boolean>('system_open_privacy_settings'),
     showDashboard: () => invoke<boolean>('dashboard_show'),
     relaunchApp: () => invoke<void>('app_relaunch'),
+    checkForUpdate: () => invoke<UpdateCheckResult>('system_check_update'),
   };
 
   window.snapaura = tauriApi;

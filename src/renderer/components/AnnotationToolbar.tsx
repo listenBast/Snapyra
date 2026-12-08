@@ -28,6 +28,56 @@ export interface ToolStyleState {
   mosaicIntensity: number;
 }
 
+const TOOL_STYLE_STORAGE_KEY = 'snapaura:tool-style-v1';
+
+export const DEFAULT_TOOL_STYLE: ToolStyleState = {
+  color: '#EF4444',
+  strokeWidth: 4,
+  fontSize: 18,
+  filled: false,
+  textBg: false,
+  mosaicStyle: 'pixelate',
+  mosaicIntensity: 12,
+};
+
+export function loadSavedToolStyle(): ToolStyleState {
+  try {
+    const raw = window.localStorage.getItem(TOOL_STYLE_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_TOOL_STYLE };
+    const parsed = JSON.parse(raw) as Partial<ToolStyleState>;
+    return {
+      color: typeof parsed.color === 'string' ? parsed.color : DEFAULT_TOOL_STYLE.color,
+      strokeWidth:
+        typeof parsed.strokeWidth === 'number' && parsed.strokeWidth >= 1 && parsed.strokeWidth <= 24
+          ? parsed.strokeWidth
+          : DEFAULT_TOOL_STYLE.strokeWidth,
+      fontSize:
+        typeof parsed.fontSize === 'number' && parsed.fontSize >= 10 && parsed.fontSize <= 72
+          ? parsed.fontSize
+          : DEFAULT_TOOL_STYLE.fontSize,
+      filled: typeof parsed.filled === 'boolean' ? parsed.filled : DEFAULT_TOOL_STYLE.filled,
+      textBg: typeof parsed.textBg === 'boolean' ? parsed.textBg : DEFAULT_TOOL_STYLE.textBg,
+      mosaicStyle: parsed.mosaicStyle === 'blur' ? 'blur' : 'pixelate',
+      mosaicIntensity:
+        typeof parsed.mosaicIntensity === 'number' &&
+        parsed.mosaicIntensity >= 4 &&
+        parsed.mosaicIntensity <= 40
+          ? parsed.mosaicIntensity
+          : DEFAULT_TOOL_STYLE.mosaicIntensity,
+    };
+  } catch {
+    return { ...DEFAULT_TOOL_STYLE };
+  }
+}
+
+export function saveToolStyle(style: ToolStyleState): void {
+  try {
+    window.localStorage.setItem(TOOL_STYLE_STORAGE_KEY, JSON.stringify(style));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 interface AnnotationToolbarProps {
   activeTool: AnnotationTool;
   onSelectTool: (tool: AnnotationTool) => void;

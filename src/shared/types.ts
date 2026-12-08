@@ -285,3 +285,25 @@ export interface SystemInfo {
   appVersion: string;
   shortcutStatuses: ShortcutStatus[];
 }
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  error?: string;
+}
+
+export interface StartScrollCaptureOptions {
+  displayBounds: Rect;
+  scaleFactor: number;
+  region: Rect;
+  sourceApp?: string;
+}
+
+export interface ScrollCaptureLiveState {
+  status: 'capturing' | 'max_reached';
+  width: number;
+  height: number;
+  frameCount: number;
+}

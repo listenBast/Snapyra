@@ -268,6 +268,34 @@ pub struct SystemInfo {
     pub shortcut_statuses: Vec<ShortcutStatus>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartScrollCaptureOptions {
+    pub display_bounds: Rect,
+    pub scale_factor: f64,
+    pub region: Rect,
+    pub source_app: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrollCaptureLiveState {
+    pub status: String,
+    pub width: u32,
+    pub height: u32,
+    pub frame_count: u32,
+}
+
 // Command payload structs
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

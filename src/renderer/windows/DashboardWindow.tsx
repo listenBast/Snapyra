@@ -40,6 +40,7 @@ import type {
   PinSummary,
   ShortcutConfig,
   SystemInfo,
+  UpdateCheckResult,
 } from '@shared/types';
 import logoImg from '../assets/logo.png';
 import { OcrModal } from '../components/OcrModal';
@@ -114,6 +115,8 @@ export const DashboardWindow: React.FC = () => {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -536,6 +539,8 @@ export const DashboardWindow: React.FC = () => {
                           <img
                             src={item.thumbnailDataUrl}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="max-w-full max-h-full object-contain"
                           />
                           {isVideo && (
@@ -1074,6 +1079,46 @@ export const DashboardWindow: React.FC = () => {
                   </section>
 
                   <section className="rounded-2xl bg-white dark:bg-[#121722] border border-slate-200/90 dark:border-white/10 shadow-2xs dark:shadow-none divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs overflow-hidden">
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={async () => {
+                        if (updateResult?.hasUpdate) {
+                          void window.snapaura.openExternalUrl(updateResult.releaseUrl);
+                          return;
+                        }
+                        setCheckingUpdate(true);
+                        try {
+                          const res = await window.snapaura.checkForUpdate();
+                          setUpdateResult(res);
+                          if (res.error) showToast(res.error);
+                          else if (res.hasUpdate) showToast(`发现新版本 v${res.latestVersion}`);
+                          else showToast('已是最新版本');
+                        } finally {
+                          setCheckingUpdate(false);
+                        }
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-white/[0.04] disabled:opacity-60 cursor-pointer transition-colors duration-100"
+                    >
+                      <span className="flex items-center gap-2.5 font-medium text-slate-800 dark:text-slate-200">
+                        <RefreshCw className={`w-4 h-4 text-emerald-500 dark:text-emerald-400 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                        <span>检查更新</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                        {checkingUpdate ? (
+                          <span>检查中...</span>
+                        ) : updateResult?.hasUpdate ? (
+                          <span className="text-sky-600 dark:text-sky-400 font-medium">
+                            v{updateResult.latestVersion} · 前往下载
+                          </span>
+                        ) : updateResult && !updateResult.error ? (
+                          <span className="text-emerald-600 dark:text-emerald-400">已是最新版</span>
+                        ) : (
+                          <span>v{sysInfo?.appVersion ?? '1.0.0'}</span>
+                        )}
+                        <ExternalLink className="w-3.5 h-3.5 opacity-70" />
+                      </span>
+                    </button>
                     {[
                       {
                         icon: <User className="w-4 h-4 text-slate-500 dark:text-slate-400" />,

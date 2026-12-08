@@ -8,8 +8,11 @@ import type {
   PinSummary,
   RecordingLiveState,
   RecordingResult,
+  ScrollCaptureLiveState,
   StartRecordingOptions,
+  StartScrollCaptureOptions,
   SystemInfo,
+  UpdateCheckResult,
 } from './types';
 
 export interface SnapAuraAPI {
@@ -63,6 +66,14 @@ export interface SnapAuraAPI {
   ) => Promise<{ saved: boolean; filePath?: string; sizeBytes?: number }>;
   revealRecordingFile: (filePath: string) => Promise<boolean>;
   deleteRecording: (id: string) => Promise<boolean>;
+
+  // Scrolling Long Screenshot
+  startScrollCapture: (opts: StartScrollCaptureOptions) => Promise<boolean>;
+  finishScrollCapture: (action: 'copy' | 'pin') => Promise<boolean>;
+  cancelScrollCapture: () => Promise<boolean>;
+  getScrollCaptureState: () => Promise<ScrollCaptureLiveState | null>;
+  onScrollCaptureStateChanged: (cb: (state: ScrollCaptureLiveState | null) => void) => () => void;
+  moveScrollHudBy: (dx: number, dy: number) => void;
 
   // Pin
   pinFromClipboard: () => Promise<{
@@ -123,4 +134,5 @@ export interface SnapAuraAPI {
   openPrivacySettings: () => Promise<boolean>;
   showDashboard: () => Promise<boolean>;
   relaunchApp: () => Promise<void>;
+  checkForUpdate: () => Promise<UpdateCheckResult>;
 }

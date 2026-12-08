@@ -17,6 +17,7 @@ interface AnnotationCanvasProps {
   onChangeAnnotations: (next: Annotation[], recordHistory?: boolean) => void;
   activeTool: AnnotationTool;
   style: ToolStyleState;
+  onChangeStyle?: (patch: Partial<ToolStyleState>) => void;
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
   interactive?: boolean;
@@ -40,6 +41,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
   onChangeAnnotations,
   activeTool,
   style,
+  onChangeStyle,
   selectedId,
   onSelectId,
   interactive = true,
@@ -435,6 +437,16 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
+          onWheel={(e) => {
+            if (!onChangeStyle) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const delta = e.deltaY < 0 ? 2 : -2;
+            const nextSize = Math.max(12, Math.min(64, style.fontSize + delta));
+            if (nextSize !== style.fontSize) {
+              onChangeStyle({ fontSize: nextSize });
+            }
+          }}
           onBlur={() => {
             if (Date.now() - textOpenedAtRef.current < 180) {
               requestAnimationFrame(() => textAreaRef.current?.focus());

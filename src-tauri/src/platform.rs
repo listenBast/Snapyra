@@ -94,8 +94,13 @@ pub fn make_thumbnail_data_url(png_bytes: &[u8], max_width: u32) -> (String, u32
     (bytes_to_data_url(png_bytes, "image/png"), 0, 0)
 }
 
-pub fn capture_display(bounds: &Rect, scale_factor: f64, all_displays_count: usize) -> Result<(String, u32, u32), String> {
-    let tmp = std::env::temp_dir().join(format!("{}.png", generate_id("cap")));
+pub fn capture_display_to_file(
+    bounds: &Rect,
+    scale_factor: f64,
+    all_displays_count: usize,
+) -> Result<(String, PathBuf, u32, u32), String> {
+    let filename = format!("{}.png", generate_id("cap"));
+    let tmp = std::env::temp_dir().join(&filename);
 
     #[cfg(target_os = "macos")]
     {
@@ -120,9 +125,7 @@ pub fn capture_display(bounds: &Rect, scale_factor: f64, all_displays_count: usi
             (bounds.width * scale_factor).round() as u32,
             (bounds.height * scale_factor).round() as u32,
         ));
-        let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&tmp);
-        Ok((bytes_to_data_url(&bytes, "image/png"), w, h))
+        Ok((filename, tmp, w, h))
     }
 
     #[cfg(target_os = "windows")]
@@ -144,15 +147,71 @@ pub fn capture_display(bounds: &Rect, scale_factor: f64, all_displays_count: usi
             let _ = fs::remove_file(&tmp);
             return Err("Windows screen capture failed".into());
         }
-        let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&tmp);
-        Ok((bytes_to_data_url(&bytes, "image/png"), w, h))
+        Ok((filename, tmp, w, h))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (bounds, scale_factor, all_displays_count, tmp);
+        let _ = (bounds, scale_factor, all_displays_count, tmp, filename);
         Err("Screen capture unsupported on this platform".into())
+    }
+}
+
+pub fn capture_region_to_file(
+    bounds: &Rect,
+    scale_factor: f64,
+) -> Result<PathBuf, String> {
+    let tmp = std::env::temp_dir().join(format!("{}.png", generate_id("sreg")));
+    #[cfg(target_os = "macos")]
+    {
+        let _ = scale_factor;
+        let status = Command::new("/usr/sbin/screencapture")
+            .args([
+                "-x",
+                "-t",
+                "png",
+                "-R",
+                &format!(
+                    "{},{},{},{}",
+                    bounds.x.round() as i64,
+                    bounds.y.round() as i64,
+                    bounds.width.round().max(16.0) as i64,
+                    bounds.height.round().max(16.0) as i64
+                ),
+            ])
+            .arg(&tmp)
+            .status()
+            .map_err(|e| format!("screencapture region failed: {e}"))?;
+        if !status.success() || !tmp.exists() {
+            let _ = fs::remove_file(&tmp);
+            return Err("区域抓屏失败".into());
+        }
+        Ok(tmp)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let x = (bounds.x * scale_factor).round() as i64;
+        let y = (bounds.y * scale_factor).round() as i64;
+        let w = (bounds.width * scale_factor).round().max(16.0) as u32;
+        let h = (bounds.height * scale_factor).round().max(16.0) as u32;
+        let out_str = tmp.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "Add-Type -AssemblyName System.Drawing; $bmp = New-Object System.Drawing.Bitmap({w}, {h}); $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen({x}, {y}, 0, 0, $bmp.Size); $bmp.Save('{out_str}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()"
+        );
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .status()
+            .map_err(|e| format!("Windows region capture failed: {e}"))?;
+        if !status.success() || !tmp.exists() {
+            let _ = fs::remove_file(&tmp);
+            return Err("区域抓屏失败".into());
+        }
+        Ok(tmp)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (bounds, scale_factor, tmp);
+        Err("Unsupported platform".into())
     }
 }
 
@@ -547,19 +606,42 @@ pub fn read_clipboard(app: &AppHandle) -> ClipboardContent {
     #[cfg(target_os = "windows")]
     {
         let _ = app;
+        let ps = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
+  $img = [System.Windows.Forms.Clipboard]::GetImage()
+  $ms = New-Object System.IO.MemoryStream
+  $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  $b64 = [Convert]::ToBase64String($ms.ToArray())
+  $res = [PSCustomObject]@{
+    kind = 'image'
+    imageDataUrl = ('data:image/png;base64,' + $b64)
+    width = $img.Width
+    height = $img.Height
+  }
+  $ms.Dispose()
+  $img.Dispose()
+  $res | ConvertTo-Json -Compress
+} elseif ([System.Windows.Forms.Clipboard]::ContainsText()) {
+  $txt = [System.Windows.Forms.Clipboard]::GetText()
+  if (-not [string]::IsNullOrWhiteSpace($txt)) {
+    [PSCustomObject]@{ kind = 'text'; text = $txt } | ConvertTo-Json -Compress
+  } else {
+    '{"kind":"empty"}'
+  }
+} else {
+  '{"kind":"empty"}'
+}
+"#;
         if let Ok(out) = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"])
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
             .output()
         {
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !text.is_empty() {
-                return ClipboardContent {
-                    kind: "text".into(),
-                    image_data_url: None,
-                    width: None,
-                    height: None,
-                    text: Some(text),
-                };
+            if out.status.success() {
+                if let Ok(parsed) = serde_json::from_slice::<ClipboardContent>(&out.stdout) {
+                    return parsed;
+                }
             }
         }
         ClipboardContent {
@@ -633,7 +715,28 @@ pub fn generate_video_thumbnail(app: &AppHandle, mp4_path: &str, out_jpg: &str) 
         }
         false
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        if mp4_path.to_lowercase().ends_with(".gif") {
+            if let Ok(img) = image::open(mp4_path) {
+                let thumb = if img.width() > 420 {
+                    let nh = ((img.height() as f64) * (420.0 / img.width() as f64)).round().max(1.0) as u32;
+                    img.resize(420, nh, image::imageops::FilterType::Triangle)
+                } else {
+                    img
+                };
+                return thumb.to_rgb8().save(out_jpg).is_ok();
+            }
+            return false;
+        }
+        Command::new("ffmpeg.exe")
+            .args(["-y", "-i", mp4_path, "-vframes", "1", "-vf", "scale=420:-2", out_jpg])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, mp4_path, out_jpg);
         false
@@ -674,10 +777,30 @@ pub fn convert_video_to_gif(
             serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
         Ok((parsed.file_path, parsed.size_bytes))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        let status = Command::new("ffmpeg.exe")
+            .args([
+                "-y",
+                "-i",
+                mp4_path,
+                "-vf",
+                &format!("fps={},scale='min(900,iw)':-1:flags=lanczos", fps.clamp(5, 15)),
+                out_gif,
+            ])
+            .status()
+            .map_err(|e| format!("Windows GIF 导出需要系统 PATH 中安装 ffmpeg: {e}"))?;
+        if !status.success() {
+            return Err("ffmpeg GIF conversion failed".into());
+        }
+        let sz = fs::metadata(out_gif).map(|m| m.len()).unwrap_or(0);
+        Ok((out_gif.to_string(), sz))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, mp4_path, out_gif, fps);
-        Err("GIF conversion is currently macOS native ImageIO".into())
+        Err("GIF conversion unsupported on this platform".into())
     }
 }
 
@@ -694,20 +817,33 @@ pub fn play_shutter_sound() {
 pub fn detect_system_theme(app: &AppHandle) -> String {
     #[cfg(target_os = "macos")]
     {
-        #[derive(Deserialize)]
-        struct ThemeResp {
-            theme: String,
+        let _ = app;
+        if crate::macos_ext::detect_system_dark_mode() {
+            "dark".into()
+        } else {
+            "light".into()
         }
-        if let Some(helper) = resolve_helper_path(app) {
-            if let Ok(out) = Command::new(helper).arg("system-theme").output() {
-                if let Ok(parsed) = serde_json::from_slice::<ThemeResp>(&out.stdout) {
-                    return parsed.theme;
-                }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        if let Ok(out) = Command::new("reg.exe")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("0x1") {
+                return "light".into();
             }
         }
         "dark".into()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
         "dark".into()
@@ -722,6 +858,28 @@ pub fn media_url_for_filename(filename: &str) -> String {
     #[cfg(not(target_os = "windows"))]
     {
         format!("snapaura-media://history/{filename}")
+    }
+}
+
+pub fn capture_url_for_filename(filename: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://snapaura-media.localhost/capture/{filename}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("snapaura-media://capture/{filename}")
+    }
+}
+
+pub fn thumb_url_for_filename(filename: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://snapaura-media.localhost/thumbs/{filename}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("snapaura-media://thumbs/{filename}")
     }
 }
 

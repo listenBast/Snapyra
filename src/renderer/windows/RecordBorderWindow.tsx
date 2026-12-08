@@ -2,16 +2,18 @@ import React, { useEffect, useState } from 'react';
 import type { RecordingLiveState } from '@shared/types';
 
 export const RecordBorderWindow: React.FC = () => {
+  const isScrollMode = window.location.hash.includes('mode=scroll');
   const [state, setState] = useState<RecordingLiveState | null>(null);
 
   useEffect(() => {
+    if (isScrollMode) return;
     void window.snapaura.getRecordingState().then(setState);
     return window.snapaura.onRecordingStateChanged(setState);
-  }, []);
+  }, [isScrollMode]);
 
   const isPaused = state?.status === 'paused';
   const isCountdown = state?.status === 'countdown';
-  const accent = isPaused ? '#F59E0B' : '#F43F5E';
+  const accent = isScrollMode ? '#0EA5E9' : isPaused ? '#F59E0B' : '#F43F5E';
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none overflow-hidden">

@@ -2,6 +2,7 @@ mod commands;
 mod macos_ext;
 mod platform;
 mod recording;
+mod scroll_capture;
 mod state;
 mod tray;
 mod types;
@@ -17,17 +18,30 @@ use tauri_plugin_autostart::MacosLauncher;
 
 use state::{AppStateInner, SharedState};
 
-fn serve_media_request(history_dir: &Path, request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+fn serve_media_request(
+    history_dir: &Path,
+    capture_file: Option<&Path>,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> Response<Vec<u8>> {
     let raw_path = request.uri().path();
+    let host = request.uri().host().unwrap_or("");
     let filename = Path::new(raw_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("");
-    let full_path = history_dir.join(filename);
+
+    let full_path = if let Some(cap_p) = capture_file {
+        cap_p.to_path_buf()
+    } else if host == "thumbs" || raw_path.starts_with("/thumbs/") {
+        history_dir.join("thumbs").join(filename)
+    } else {
+        history_dir.join(filename)
+    };
 
     if filename.is_empty() || !full_path.exists() {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(Vec::new())
             .unwrap();
     }
@@ -76,6 +90,7 @@ fn serve_media_request(history_dir: &Path, request: &tauri::http::Request<Vec<u8
                     return Response::builder()
                         .status(StatusCode::PARTIAL_CONTENT)
                         .header(header::CONTENT_TYPE, mime)
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                         .header(header::ACCEPT_RANGES, "bytes")
                         .header(
                             header::CONTENT_RANGE,
@@ -94,6 +109,7 @@ fn serve_media_request(history_dir: &Path, request: &tauri::http::Request<Vec<u8
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, all.len().to_string())
         .body(all)
@@ -114,14 +130,24 @@ pub fn run() {
             Some(vec!["--hidden"]),
         ))
         .register_uri_scheme_protocol("snapaura-media", |ctx, request| {
-            let history_dir = ctx
-                .app_handle()
-                .state::<SharedState>()
-                .lock()
-                .unwrap()
-                .history_dir
-                .clone();
-            serve_media_request(&history_dir, &request)
+            let raw_path = request.uri().path();
+            let host = request.uri().host().unwrap_or("");
+            let is_capture = host == "capture" || raw_path.starts_with("/capture/");
+            let filename = Path::new(raw_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            let (history_dir, cap_path) = {
+                let g = ctx.app_handle().state::<SharedState>();
+                let lock = g.lock().unwrap();
+                let cp = if is_capture {
+                    lock.capture_files.get(filename).cloned()
+                } else {
+                    None
+                };
+                (lock.history_dir.clone(), cp)
+            };
+            serve_media_request(&history_dir, cap_path.as_deref(), &request)
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -169,6 +195,11 @@ pub fn run() {
             commands::record_cancel,
             commands::record_get_state,
             commands::record_hud_move_by,
+            commands::scroll_start,
+            commands::scroll_finish,
+            commands::scroll_cancel,
+            commands::scroll_get_state,
+            commands::scroll_hud_move_by,
             commands::record_preview_get,
             commands::record_copy_file,
             commands::record_save_as,
@@ -211,6 +242,7 @@ pub fn run() {
             commands::system_open_privacy_settings,
             commands::dashboard_show,
             commands::app_relaunch,
+            commands::system_check_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building SnapAura Tauri app");

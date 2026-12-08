@@ -9,8 +9,10 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUr
 use crate::macos_ext;
 use crate::platform::{
     bytes_to_data_url, convert_video_to_gif, generate_id, generate_video_thumbnail,
-    media_url_for_filename, now_ms, resolve_helper_path,
+    media_url_for_filename, now_ms,
 };
+#[cfg(target_os = "macos")]
+use crate::platform::resolve_helper_path;
 use crate::state::{emit_history_updated, ActiveRecording, SharedState};
 use crate::types::{HistoryItem, RecordingLiveState, RecordingResult, StartRecordingOptions};
 
@@ -123,21 +125,42 @@ fn spawn_border_and_hud(app: &AppHandle, opts: &StartRecordingOptions) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn windows_has_ffmpeg() -> bool {
+    Command::new("ffmpeg.exe")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Result<bool, String> {
     if is_recording(app) {
         cancel_recording(app);
     }
 
-    let Some(helper_bin) = resolve_helper_path(app) else {
-        return Err("原生硬件录屏引擎仅在 macOS 可用（Windows 硬件录制将在 Win 版本补充）".into());
-    };
+    #[cfg(target_os = "macos")]
+    let helper_bin = resolve_helper_path(app).ok_or_else(|| "macOS 录屏助手缺失".to_string())?;
+
+    #[cfg(target_os = "windows")]
+    let use_ffmpeg = windows_has_ffmpeg() && opts.format != "gif";
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    return Err("当前平台暂不支持录屏".into());
 
     let state = app.state::<SharedState>();
     let rec_id = generate_id("rec");
+    #[cfg(target_os = "windows")]
+    let out_ext = if use_ffmpeg { "mp4" } else { "gif" };
+    #[cfg(not(target_os = "windows"))]
+    let out_ext = "mp4";
+
     let mp4_path = {
         let g = state.lock().unwrap();
         let _ = fs::create_dir_all(&g.history_dir);
-        g.history_dir.join(format!("{rec_id}.mp4"))
+        g.history_dir.join(format!("{rec_id}.{out_ext}"))
     };
 
     let initial_status = if opts.countdown_sec > 0 {
@@ -203,38 +226,133 @@ pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Re
         }
     }
 
-    let pid = std::process::id();
-    let mut child = Command::new(&helper_bin)
-        .args([
-            "record",
-            "--x",
-            &(opts.region.x.round() as i64).to_string(),
-            "--y",
-            &(opts.region.y.round() as i64).to_string(),
-            "--w",
-            &(opts.region.width.round() as i64).to_string(),
-            "--h",
-            &(opts.region.height.round() as i64).to_string(),
-            "--display",
-            &opts.display_id.to_string(),
-            "--fps",
-            &opts.fps.to_string(),
-            "--scale",
-            &opts.scale_factor.to_string(),
-            "--audio",
-            &opts.audio_mode,
-            "--cursor",
-            if opts.show_cursor { "1" } else { "0" },
-            "--exclude-pid",
-            &pid.to_string(),
-            "--out",
-            &mp4_path.to_string_lossy(),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn recorder helper: {e}"))?;
+    #[cfg(target_os = "macos")]
+    let mut child = {
+        let pid = std::process::id();
+        Command::new(&helper_bin)
+            .args([
+                "record",
+                "--x",
+                &(opts.region.x.round() as i64).to_string(),
+                "--y",
+                &(opts.region.y.round() as i64).to_string(),
+                "--w",
+                &(opts.region.width.round() as i64).to_string(),
+                "--h",
+                &(opts.region.height.round() as i64).to_string(),
+                "--display",
+                &opts.display_id.to_string(),
+                "--fps",
+                &opts.fps.to_string(),
+                "--scale",
+                &opts.scale_factor.to_string(),
+                "--audio",
+                &opts.audio_mode,
+                "--cursor",
+                if opts.show_cursor { "1" } else { "0" },
+                "--exclude-pid",
+                &pid.to_string(),
+                "--out",
+                &mp4_path.to_string_lossy(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to spawn recorder helper: {e}"))?
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut child = {
+        let rx = ((opts.display_bounds.x + opts.region.x) * opts.scale_factor).round() as i64;
+        let ry = ((opts.display_bounds.y + opts.region.y) * opts.scale_factor).round() as i64;
+        let mut rw = (opts.region.width * opts.scale_factor).round().max(16.0) as i64;
+        let mut rh = (opts.region.height * opts.scale_factor).round().max(16.0) as i64;
+        rw = (rw / 2) * 2;
+        rh = (rh / 2) * 2;
+
+        if use_ffmpeg {
+            Command::new("ffmpeg.exe")
+                .args([
+                    "-y",
+                    "-f",
+                    "gdigrab",
+                    "-framerate",
+                    &opts.fps.to_string(),
+                    "-offset_x",
+                    &rx.to_string(),
+                    "-offset_y",
+                    &ry.to_string(),
+                    "-video_size",
+                    &format!("{rw}x{rh}"),
+                    "-draw_mouse",
+                    if opts.show_cursor { "1" } else { "0" },
+                    "-i",
+                    "desktop",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "23",
+                    "-pix_fmt",
+                    "yuv420p",
+                    &mp4_path.to_string_lossy(),
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn ffmpeg recorder: {e}"))?
+        } else {
+            // Zero-dependency native Windows frame capture via .NET System.Drawing -> temp frame folder
+            let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{rec_id}"));
+            let _ = fs::create_dir_all(&frames_dir);
+            let target_fps = opts.fps.min(12).max(5);
+            let interval_ms = 1000 / target_fps;
+            let escaped_dir = frames_dir.to_string_lossy().replace('\'', "''");
+            let ps = format!(
+                r#"
+Add-Type -AssemblyName System.Drawing
+$dir = '{escaped_dir}'
+$w = {rw}; $h = {rh}; $x = {rx}; $y = {ry}; $iv = {interval_ms}
+$i = 0; $paused = $false; $stop = $false
+$task = [Console]::In.ReadLineAsync()
+[Console]::Out.WriteLine('{{"event":"started"}}'); [Console]::Out.Flush()
+while (-not $stop) {{
+  if ($task.IsCompleted) {{
+    $cmd = $task.Result
+    if ($null -eq $cmd -or $cmd.Trim() -eq 'stop') {{ $stop = $true; break }}
+    if ($cmd.Trim() -eq 'pause') {{ $paused = $true; [Console]::Out.WriteLine('{{"event":"paused"}}'); [Console]::Out.Flush() }}
+    if ($cmd.Trim() -eq 'resume') {{ $paused = $false; [Console]::Out.WriteLine('{{"event":"resumed"}}'); [Console]::Out.Flush() }}
+    $task = [Console]::In.ReadLineAsync()
+  }}
+  if (-not $paused) {{
+    $t0 = [Environment]::TickCount
+    $bmp = New-Object System.Drawing.Bitmap($w, $h)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+    $outFile = Join-Path $dir ('f_' + $i.ToString('D5') + '.png')
+    $bmp.Save($outFile, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    $i++
+    $dt = [Environment]::TickCount - $t0
+    if ($dt -lt $iv) {{ Start-Sleep -Milliseconds ($iv - $dt) }}
+  }} else {{
+    Start-Sleep -Milliseconds 80
+  }}
+}}
+"#
+            );
+            Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Failed to start Windows screen recorder: {e}"))?
+        }
+    };
 
     let stdout = child.stdout.take();
 
@@ -453,13 +571,61 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         let _ = w.destroy();
     }
 
-    // Tell helper to finalize MP4 cleanly and wait for exit
+    // Tell helper/ffmpeg to finalize cleanly and wait for exit
     if let Some(mut child) = child_opt.take() {
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(b"stop\n");
+            #[cfg(target_os = "windows")]
+            {
+                if mp4_path.extension().and_then(|e| e.to_str()) == Some("mp4") {
+                    let _ = stdin.write_all(b"q\n");
+                } else {
+                    let _ = stdin.write_all(b"stop\n");
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = stdin.write_all(b"stop\n");
+            }
             let _ = stdin.flush();
         }
         let _ = child.wait();
+    }
+
+    // On Windows zero-dependency GIF mode, assemble captured PNG frames into animated GIF cleanly in Rust
+    #[cfg(target_os = "windows")]
+    if mp4_path.extension().and_then(|e| e.to_str()) == Some("gif") {
+        let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{rec_id}"));
+        if frames_dir.exists() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(&frames_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
+                .collect();
+            entries.sort();
+            if !entries.is_empty() {
+                if let Ok(out_file) = fs::File::create(&mp4_path) {
+                    let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(out_file, 15);
+                    let _ = encoder.set_repeat(image::codecs::gif::Repeat::Infinite);
+                    let delay_ms = (1000 / opts.fps.clamp(5, 12)) as u32;
+                    let delay = image::Delay::from_numer_denom_ms(delay_ms, 1);
+                    for frame_path in &entries {
+                        if let Ok(img) = image::open(frame_path) {
+                            let rgba = if img.width() > 960 {
+                                let nh = ((img.height() as f64) * (960.0 / img.width() as f64)).round().max(1.0) as u32;
+                                img.resize(960, nh, image::imageops::FilterType::Triangle).to_rgba8()
+                            } else {
+                                img.to_rgba8()
+                            };
+                            let frame = image::Frame::from_parts(rgba, 0, 0, delay);
+                            let _ = encoder.encode_frame(frame);
+                        }
+                    }
+                }
+            }
+            let _ = fs::remove_dir_all(&frames_dir);
+        }
     }
 
     // Collect stopped metadata if reported by reader thread
@@ -480,7 +646,11 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
     }
 
     let mut final_path: PathBuf = mp4_path.clone();
-    let mut final_format = "mp4".to_string();
+    let mut final_format = if mp4_path.extension().and_then(|e| e.to_str()) == Some("gif") {
+        "gif".to_string()
+    } else {
+        "mp4".to_string()
+    };
     let (dur_sec, meta_w, meta_h, mut final_size) = stopped_meta.unwrap_or((
         (fallback_ms as f64 / 1000.0).max(0.5),
         (opts.region.width * opts.scale_factor).round() as u32,
@@ -498,7 +668,7 @@ pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
         let _ = fs::remove_file(&tmp_thumb);
     }
 
-    if opts.format == "gif" {
+    if opts.format == "gif" && final_format != "gif" {
         let gif_path = final_path.with_extension("gif");
         if let Ok((out_gif, gif_size)) = convert_video_to_gif(
             app,
@@ -584,12 +754,28 @@ pub fn cancel_recording(app: &AppHandle) {
     if let Some(mut rec) = taken {
         if let Some(mut child) = rec.child.take() {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(b"stop\n");
+                #[cfg(target_os = "windows")]
+                {
+                    if rec.temp_mp4_path.extension().and_then(|e| e.to_str()) == Some("mp4") {
+                        let _ = stdin.write_all(b"q\n");
+                    } else {
+                        let _ = stdin.write_all(b"stop\n");
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = stdin.write_all(b"stop\n");
+                }
                 let _ = stdin.flush();
             }
             let _ = child.wait();
         }
         let _ = fs::remove_file(&rec.temp_mp4_path);
+        #[cfg(target_os = "windows")]
+        {
+            let frames_dir = std::env::temp_dir().join(format!("snapaura-winrec-{}", rec.record_id));
+            let _ = fs::remove_dir_all(&frames_dir);
+        }
     }
 
     if let Some(w) = app.get_webview_window(BORDER_LABEL) {

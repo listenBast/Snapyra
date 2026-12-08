@@ -12,11 +12,13 @@ if (process.platform !== 'darwin') {
   process.exit(0);
 }
 
+const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf-8'));
+const appVersion = pkg.version || '1.0.0';
 const appBundle = path.resolve(rootDir, 'src-tauri/target/release/bundle/macos/SnapAura.app');
 const helperBin = path.join(appBundle, 'Contents/Resources/bin/snapaura-helper');
 const entitlements = path.resolve(rootDir, 'build/entitlements.mac.plist');
 const outDir = path.resolve(rootDir, 'release-tauri');
-const outDmg = path.resolve(outDir, 'SnapAura-Tauri-1.0.0-arm64.dmg');
+const outDmg = path.resolve(outDir, `SnapAura-${appVersion}-arm64.dmg`);
 
 if (!fs.existsSync(appBundle)) {
   console.error('[tauri-dmg] Missing Tauri app bundle:', appBundle);

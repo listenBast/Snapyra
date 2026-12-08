@@ -13,7 +13,12 @@ import { renderAnnotations } from '@shared/annotations';
 import { isLightColor, parseColorString } from '@shared/color';
 import type { Annotation, AnnotationTool, OcrResult, PinPayload } from '@shared/types';
 import { AnnotationCanvas } from '../components/AnnotationCanvas';
-import { AnnotationToolbar, type ToolStyleState } from '../components/AnnotationToolbar';
+import {
+  AnnotationToolbar,
+  loadSavedToolStyle,
+  saveToolStyle,
+  type ToolStyleState,
+} from '../components/AnnotationToolbar';
 import { OcrModal } from '../components/OcrModal';
 
 export const PinWindow: React.FC = () => {
@@ -35,15 +40,7 @@ export const PinWindow: React.FC = () => {
   const [historyStack, setHistoryStack] = useState<Annotation[][]>([[]]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
-  const [toolStyle, setToolStyle] = useState<ToolStyleState>({
-    color: '#EF4444',
-    strokeWidth: 4,
-    fontSize: 18,
-    filled: false,
-    textBg: false,
-    mosaicStyle: 'pixelate',
-    mosaicIntensity: 12,
-  });
+  const [toolStyle, setToolStyle] = useState<ToolStyleState>(() => loadSavedToolStyle());
 
   // OCR modal
   const [ocrOpen, setOcrOpen] = useState(false);
@@ -561,6 +558,13 @@ export const PinWindow: React.FC = () => {
             onChangeAnnotations={updateAnnotations}
             activeTool={activeTool}
             style={toolStyle}
+            onChangeStyle={(patch) =>
+              setToolStyle((prev) => {
+                const next = { ...prev, ...patch };
+                saveToolStyle(next);
+                return next;
+              })
+            }
             selectedId={selectedAnnId}
             onSelectId={setSelectedAnnId}
             interactive={true}
@@ -653,7 +657,13 @@ export const PinWindow: React.FC = () => {
             activeTool={activeTool}
             onSelectTool={setActiveTool}
             style={toolStyle}
-            onChangeStyle={(patch) => setToolStyle((prev) => ({ ...prev, ...patch }))}
+            onChangeStyle={(patch) =>
+              setToolStyle((prev) => {
+                const next = { ...prev, ...patch };
+                saveToolStyle(next);
+                return next;
+              })
+            }
             canUndo={historyIdx > 0}
             canRedo={historyIdx < historyStack.length - 1}
             onUndo={() => {

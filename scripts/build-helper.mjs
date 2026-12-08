@@ -32,11 +32,14 @@ if (fs.existsSync(outBin)) {
   }
 }
 
-console.log('[build-helper] Compiling macOS Swift helper...');
+const arch = process.arch === 'x64' ? 'x86_64' : 'arm64';
+console.log(`[build-helper] Compiling macOS Swift helper (${arch}-apple-macos13.0)...`);
 execFileSync(
   'swiftc',
   [
     '-O',
+    '-target',
+    `${arch}-apple-macos13.0`,
     '-parse-as-library',
     swiftSrc,
     '-framework',

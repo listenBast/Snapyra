@@ -136,6 +136,36 @@ mod inner {
         unsafe { CGRequestScreenCaptureAccess() }
     }
 
+    pub fn detect_system_dark_mode() -> bool {
+        unsafe {
+            let Some(ud_cls) = AnyClass::get("NSUserDefaults") else {
+                return false;
+            };
+            let defaults: *mut AnyObject = msg_send![ud_cls, standardUserDefaults];
+            if defaults.is_null() {
+                return false;
+            }
+            let Some(str_cls) = AnyClass::get("NSString") else {
+                return false;
+            };
+            let key: *mut AnyObject = msg_send![
+                str_cls,
+                stringWithUTF8String: b"AppleInterfaceStyle\0".as_ptr() as *const i8
+            ];
+            let val: *mut AnyObject = msg_send![defaults, stringForKey: key];
+            if val.is_null() {
+                return false;
+            }
+            let cstr: *const i8 = msg_send![val, UTF8String];
+            if cstr.is_null() {
+                return false;
+            }
+            std::ffi::CStr::from_ptr(cstr)
+                .to_string_lossy()
+                .eq_ignore_ascii_case("dark")
+        }
+    }
+
     pub fn was_opened_as_hidden_or_login() -> bool {
         // Also check process args (--hidden)
         if std::env::args().any(|a| a == "--hidden") {
@@ -164,6 +194,9 @@ mod inner {
     }
     pub fn request_screen_capture() -> bool {
         true
+    }
+    pub fn detect_system_dark_mode() -> bool {
+        false
     }
     pub fn was_opened_as_hidden_or_login() -> bool {
         std::env::args().any(|a| a == "--hidden")
