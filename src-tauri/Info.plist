@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>SnapAura needs Screen Recording permission to capture your screen, record videos, auto-detect windows, and run offline OCR.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>SnapAura needs Microphone permission when you choose to record voice narration during screen recording.</string>
+</dict>
+</plist>

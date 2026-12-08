@@ -1,0 +1,679 @@
+use serde::Deserialize;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::macos_ext;
+use crate::platform::{
+    bytes_to_data_url, convert_video_to_gif, generate_id, generate_video_thumbnail,
+    media_url_for_filename, now_ms, resolve_helper_path,
+};
+use crate::state::{emit_history_updated, ActiveRecording, SharedState};
+use crate::types::{HistoryItem, RecordingLiveState, RecordingResult, StartRecordingOptions};
+
+pub const BORDER_LABEL: &str = "record-border";
+pub const HUD_LABEL: &str = "record-hud";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelperRecordEvent {
+    event: String,
+    #[allow(dead_code)]
+    file_path: Option<String>,
+    duration_sec: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+    size_bytes: Option<u64>,
+    message: Option<String>,
+}
+
+fn fallback_video_thumb() -> String {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#0f172a"/><circle cx="160" cy="90" r="28" fill="#0ea5e9" fill-opacity="0.22"/><polygon points="152,76 152,104 176,90" fill="#38bdf8"/></svg>"##;
+    bytes_to_data_url(svg.as_bytes(), "image/svg+xml")
+}
+
+pub fn emit_recording_state(app: &AppHandle, rebuild_menu: bool) {
+    let state = app.state::<SharedState>();
+    let snapshot = state
+        .lock()
+        .unwrap()
+        .recording
+        .as_ref()
+        .map(|r| r.live_state.clone());
+
+    let _ = app.emit("record:state-changed", &snapshot);
+    if rebuild_menu {
+        crate::tray::rebuild_tray_menu(app);
+    } else {
+        // Tick-only update: update status bar timer title WITHOUT calling set_menu()
+        // so an open macOS menu bar dropdown never gets dismissed!
+        crate::tray::update_tray_recording_title(app);
+    }
+}
+
+fn spawn_border_and_hud(app: &AppHandle, opts: &StartRecordingOptions) {
+    // Clean up stale windows if any
+    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
+        let _ = w.destroy();
+    }
+    if let Some(w) = app.get_webview_window(HUD_LABEL) {
+        let _ = w.destroy();
+    }
+
+    let pad = 4.0;
+    let bx = opts.display_bounds.x + opts.region.x - pad;
+    let by = opts.display_bounds.y + opts.region.y - pad;
+    let bw = (opts.region.width + pad * 2.0).max(24.0);
+    let bh = (opts.region.height + pad * 2.0).max(24.0);
+
+    if let Ok(border) = WebviewWindowBuilder::new(
+        app,
+        BORDER_LABEL,
+        WebviewUrl::App("index.html#/record-border".into()),
+    )
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .resizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .position(bx, by)
+    .inner_size(bw, bh)
+    .build()
+    {
+        let _ = border.set_ignore_cursor_events(true);
+        macos_ext::set_floating_window_style(&border, 1, false);
+    }
+
+    let hud_w = 286.0;
+    let hud_h = 48.0;
+    let center_x = opts.display_bounds.x + opts.region.x + opts.region.width / 2.0 - hud_w / 2.0;
+    let hud_x = center_x
+        .max(opts.display_bounds.x + 12.0)
+        .min(opts.display_bounds.x + opts.display_bounds.width - hud_w - 12.0);
+    let mut hud_y = opts.display_bounds.y + opts.region.y + opts.region.height + 12.0;
+    if hud_y + hud_h > opts.display_bounds.y + opts.display_bounds.height - 20.0 {
+        hud_y = opts.display_bounds.y + opts.region.y - hud_h - 12.0;
+    }
+    if hud_y < opts.display_bounds.y + 32.0 {
+        hud_y = opts.display_bounds.y + opts.display_bounds.height - hud_h - 24.0;
+    }
+
+    if let Ok(hud) = WebviewWindowBuilder::new(
+        app,
+        HUD_LABEL,
+        WebviewUrl::App("index.html#/record-hud".into()),
+    )
+    .decorations(false)
+    .transparent(true)
+    .shadow(true)
+    .resizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .position(hud_x, hud_y)
+    .inner_size(hud_w, hud_h)
+    .build()
+    {
+        macos_ext::set_floating_window_style(&hud, 2, true);
+    }
+}
+
+pub async fn start_recording(app: &AppHandle, opts: StartRecordingOptions) -> Result<bool, String> {
+    if is_recording(app) {
+        cancel_recording(app);
+    }
+
+    let Some(helper_bin) = resolve_helper_path(app) else {
+        return Err("原生硬件录屏引擎仅在 macOS 可用（Windows 硬件录制将在 Win 版本补充）".into());
+    };
+
+    let state = app.state::<SharedState>();
+    let rec_id = generate_id("rec");
+    let mp4_path = {
+        let g = state.lock().unwrap();
+        let _ = fs::create_dir_all(&g.history_dir);
+        g.history_dir.join(format!("{rec_id}.mp4"))
+    };
+
+    let initial_status = if opts.countdown_sec > 0 {
+        "countdown"
+    } else {
+        "recording"
+    };
+
+    let live = RecordingLiveState {
+        status: initial_status.into(),
+        countdown_remaining: if opts.countdown_sec > 0 {
+            Some(opts.countdown_sec)
+        } else {
+            Some(0)
+        },
+        elapsed_sec: 0,
+        region: opts.region.clone(),
+        display_bounds: opts.display_bounds.clone(),
+        fps: opts.fps,
+        audio_mode: opts.audio_mode.clone(),
+        format: opts.format.clone(),
+    };
+
+    {
+        let mut g = state.lock().unwrap();
+        g.recording = Some(ActiveRecording {
+            child: None,
+            options: opts.clone(),
+            record_id: rec_id.clone(),
+            temp_mp4_path: mp4_path.clone(),
+            live_state: live,
+            accumulated_ms: 0,
+            segment_start_ms: 0,
+            cancelling: false,
+            stopped_result: None,
+        });
+    }
+
+    spawn_border_and_hud(app, &opts);
+    emit_recording_state(app, true);
+
+    if opts.countdown_sec > 0 {
+        for rem in (1..=opts.countdown_sec).rev() {
+            {
+                let mut g = state.lock().unwrap();
+                let Some(ref mut r) = g.recording else {
+                    return Ok(false);
+                };
+                if r.cancelling {
+                    return Ok(false);
+                }
+                r.live_state.countdown_remaining = Some(rem);
+            }
+            emit_recording_state(app, false);
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    {
+        let g = state.lock().unwrap();
+        if g.recording.as_ref().map(|r| r.cancelling).unwrap_or(true) {
+            return Ok(false);
+        }
+    }
+
+    let pid = std::process::id();
+    let mut child = Command::new(&helper_bin)
+        .args([
+            "record",
+            "--x",
+            &(opts.region.x.round() as i64).to_string(),
+            "--y",
+            &(opts.region.y.round() as i64).to_string(),
+            "--w",
+            &(opts.region.width.round() as i64).to_string(),
+            "--h",
+            &(opts.region.height.round() as i64).to_string(),
+            "--display",
+            &opts.display_id.to_string(),
+            "--fps",
+            &opts.fps.to_string(),
+            "--scale",
+            &opts.scale_factor.to_string(),
+            "--audio",
+            &opts.audio_mode,
+            "--cursor",
+            if opts.show_cursor { "1" } else { "0" },
+            "--exclude-pid",
+            &pid.to_string(),
+            "--out",
+            &mp4_path.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn recorder helper: {e}"))?;
+
+    let stdout = child.stdout.take();
+
+    {
+        let mut g = state.lock().unwrap();
+        if let Some(ref mut r) = g.recording {
+            r.child = Some(child);
+            r.live_state.status = "recording".into();
+            r.live_state.countdown_remaining = Some(0);
+            r.segment_start_ms = now_ms();
+        }
+    }
+    emit_recording_state(app, true);
+
+    // Background reader thread for helper JSON stdout events
+    if let Some(out_stream) = stdout {
+        let app_ev = app.clone();
+        let rec_id_ev = rec_id.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(out_stream);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(ev) = serde_json::from_str::<HelperRecordEvent>(trimmed) {
+                    let st = app_ev.state::<SharedState>();
+                    let mut should_emit = false;
+                    let mut should_rebuild_menu = false;
+                    {
+                        let mut g = st.lock().unwrap();
+                        let mut mark_verified = false;
+                        if let Some(ref mut r) = g.recording {
+                            if r.record_id == rec_id_ev {
+                                match ev.event.as_str() {
+                                    "started" => {
+                                        let was_recording = r.live_state.status == "recording";
+                                        r.live_state.status = "recording".into();
+                                        r.segment_start_ms = now_ms();
+                                        mark_verified = true;
+                                        should_emit = true;
+                                        should_rebuild_menu = !was_recording;
+                                    }
+                                    "paused" => {
+                                        if r.live_state.status == "recording" {
+                                            r.accumulated_ms += now_ms().saturating_sub(r.segment_start_ms);
+                                            r.live_state.status = "paused".into();
+                                            should_emit = true;
+                                            should_rebuild_menu = true;
+                                        }
+                                    }
+                                    "resumed" => {
+                                        if r.live_state.status == "paused" {
+                                            r.segment_start_ms = now_ms();
+                                            r.live_state.status = "recording".into();
+                                            should_emit = true;
+                                            should_rebuild_menu = true;
+                                        }
+                                    }
+                                    "stopped" => {
+                                        r.stopped_result = Some((
+                                            ev.duration_sec.unwrap_or(0.5),
+                                            ev.width.unwrap_or(0),
+                                            ev.height.unwrap_or(0),
+                                            ev.size_bytes.unwrap_or(0),
+                                        ));
+                                    }
+                                    "error" => {
+                                        eprintln!(
+                                            "[SnapAura Recorder Error] {}",
+                                            ev.message.unwrap_or_default()
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if mark_verified {
+                            g.capture_verified_ok = true;
+                        }
+                    }
+                    if should_emit {
+                        emit_recording_state(&app_ev, should_rebuild_menu);
+                    }
+                }
+            }
+        });
+    }
+
+    // Lightweight 500ms ticker thread for HUD timer & macOS menu bar title
+    let app_tick = app.clone();
+    let rec_id_tick = rec_id.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let st = app_tick.state::<SharedState>();
+        let updated = {
+            let mut g = st.lock().unwrap();
+            match g.recording {
+                Some(ref mut r) if r.record_id == rec_id_tick => {
+                    if r.live_state.status == "recording" {
+                        let total_ms = r.accumulated_ms + now_ms().saturating_sub(r.segment_start_ms);
+                        let new_sec = total_ms / 1000;
+                        if new_sec != r.live_state.elapsed_sec {
+                            r.live_state.elapsed_sec = new_sec;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                _ => break,
+            }
+        };
+        if updated {
+            emit_recording_state(&app_tick, false);
+        }
+    });
+
+    Ok(true)
+}
+
+pub fn is_recording(app: &AppHandle) -> bool {
+    app.state::<SharedState>().lock().unwrap().recording.is_some()
+}
+
+pub fn pause_recording(app: &AppHandle) {
+    let st = app.state::<SharedState>();
+    let mut g = st.lock().unwrap();
+    if let Some(ref mut r) = g.recording {
+        if r.live_state.status == "recording" {
+            if let Some(ref mut child) = r.child {
+                if let Some(ref mut stdin) = child.stdin {
+                    let _ = stdin.write_all(b"pause\n");
+                    let _ = stdin.flush();
+                }
+            }
+        }
+    }
+}
+
+pub fn resume_recording(app: &AppHandle) {
+    let st = app.state::<SharedState>();
+    let mut g = st.lock().unwrap();
+    if let Some(ref mut r) = g.recording {
+        if r.live_state.status == "paused" {
+            if let Some(ref mut child) = r.child {
+                if let Some(ref mut stdin) = child.stdin {
+                    let _ = stdin.write_all(b"resume\n");
+                    let _ = stdin.flush();
+                }
+            }
+        }
+    }
+}
+
+pub fn toggle_pause_resume(app: &AppHandle) {
+    let status = app
+        .state::<SharedState>()
+        .lock()
+        .unwrap()
+        .recording
+        .as_ref()
+        .map(|r| r.live_state.status.clone());
+    match status.as_deref() {
+        Some("recording") => pause_recording(app),
+        Some("paused") => resume_recording(app),
+        _ => {}
+    }
+}
+
+pub fn move_hud_by(app: &AppHandle, dx: f64, dy: f64) {
+    if let Some(hud) = app.get_webview_window(HUD_LABEL) {
+        if let (Ok(pos), Ok(scale)) = (hud.outer_position(), hud.scale_factor()) {
+            let lx = (pos.x as f64) / scale + dx;
+            let ly = (pos.y as f64) / scale + dy;
+            let _ = hud.set_position(LogicalPosition::new(lx, ly));
+        }
+    }
+}
+
+pub async fn stop_recording(app: &AppHandle) -> Option<RecordingResult> {
+    let state = app.state::<SharedState>();
+
+    let (is_countdown, rec_id, opts, mp4_path, mut child_opt, fallback_ms) = {
+        let mut g = state.lock().unwrap();
+        let Some(ref mut r) = g.recording else {
+            return None;
+        };
+        if r.live_state.status == "countdown" {
+            drop(g);
+            cancel_recording(app);
+            return None;
+        }
+        r.live_state.status = "processing".into();
+        let elapsed_ms = if r.segment_start_ms > 0 {
+            r.accumulated_ms + now_ms().saturating_sub(r.segment_start_ms)
+        } else {
+            r.accumulated_ms
+        };
+        (
+            false,
+            r.record_id.clone(),
+            r.options.clone(),
+            r.temp_mp4_path.clone(),
+            r.child.take(),
+            elapsed_ms,
+        )
+    };
+    let _ = is_countdown;
+
+    emit_recording_state(app, true);
+
+    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
+        let _ = w.destroy();
+    }
+
+    // Tell helper to finalize MP4 cleanly and wait for exit
+    if let Some(mut child) = child_opt.take() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(b"stop\n");
+            let _ = stdin.flush();
+        }
+        let _ = child.wait();
+    }
+
+    // Collect stopped metadata if reported by reader thread
+    let stopped_meta = {
+        let mut g = state.lock().unwrap();
+        let meta = g.recording.as_ref().and_then(|r| r.stopped_result);
+        g.recording = None;
+        meta
+    };
+
+    if let Some(w) = app.get_webview_window(HUD_LABEL) {
+        let _ = w.destroy();
+    }
+    emit_recording_state(app, true);
+
+    if !mp4_path.exists() {
+        return None;
+    }
+
+    let mut final_path: PathBuf = mp4_path.clone();
+    let mut final_format = "mp4".to_string();
+    let (dur_sec, meta_w, meta_h, mut final_size) = stopped_meta.unwrap_or((
+        (fallback_ms as f64 / 1000.0).max(0.5),
+        (opts.region.width * opts.scale_factor).round() as u32,
+        (opts.region.height * opts.scale_factor).round() as u32,
+        0,
+    ));
+
+    // Extract thumbnail before optional GIF conversion
+    let tmp_thumb = std::env::temp_dir().join(format!("snapaura-thumb-{rec_id}.jpg"));
+    let mut thumb_data_url = fallback_video_thumb();
+    if generate_video_thumbnail(app, &final_path.to_string_lossy(), &tmp_thumb.to_string_lossy()) {
+        if let Ok(bytes) = fs::read(&tmp_thumb) {
+            thumb_data_url = bytes_to_data_url(&bytes, "image/jpeg");
+        }
+        let _ = fs::remove_file(&tmp_thumb);
+    }
+
+    if opts.format == "gif" {
+        let gif_path = final_path.with_extension("gif");
+        if let Ok((out_gif, gif_size)) = convert_video_to_gif(
+            app,
+            &final_path.to_string_lossy(),
+            &gif_path.to_string_lossy(),
+            opts.fps.min(15),
+        ) {
+            let _ = fs::remove_file(&final_path);
+            final_path = PathBuf::from(out_gif);
+            final_size = gif_size;
+            final_format = "gif".into();
+        }
+    }
+
+    if final_size == 0 {
+        final_size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+    }
+    if final_size == 0 {
+        return None;
+    }
+
+    let (auto_save_enabled, auto_save_dir) = {
+        let g = state.lock().unwrap();
+        (g.settings.auto_save_enabled, g.settings.auto_save_dir.clone())
+    };
+    if auto_save_enabled && !auto_save_dir.is_empty() {
+        let _ = fs::create_dir_all(&auto_save_dir);
+        let dst = PathBuf::from(&auto_save_dir).join(format!("{rec_id}.{final_format}"));
+        let _ = fs::copy(&final_path, dst);
+    }
+
+    let entry = {
+        let mut g = state.lock().unwrap();
+        g.add_recording_history(
+            rec_id.clone(),
+            &final_path,
+            &final_format,
+            meta_w,
+            meta_h,
+            dur_sec,
+            final_size,
+            thumb_data_url,
+            opts.source_app.clone(),
+        )
+    };
+    emit_history_updated(app, &state);
+
+    let filename = final_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("rec.mp4");
+
+    let result = RecordingResult {
+        id: entry.id.clone(),
+        file_path: entry.file_path.clone(),
+        media_url: entry
+            .media_url
+            .clone()
+            .unwrap_or_else(|| media_url_for_filename(filename)),
+        format: final_format,
+        width: meta_w,
+        height: meta_h,
+        duration_sec: dur_sec,
+        size_bytes: final_size,
+        created_at: entry.created_at,
+        source_app: opts.source_app,
+    };
+
+    open_preview_window(app, result.clone());
+    Some(result)
+}
+
+pub fn cancel_recording(app: &AppHandle) {
+    let state = app.state::<SharedState>();
+    let taken = {
+        let mut g = state.lock().unwrap();
+        if let Some(ref mut r) = g.recording {
+            r.cancelling = true;
+        }
+        g.recording.take()
+    };
+
+    if let Some(mut rec) = taken {
+        if let Some(mut child) = rec.child.take() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"stop\n");
+                let _ = stdin.flush();
+            }
+            let _ = child.wait();
+        }
+        let _ = fs::remove_file(&rec.temp_mp4_path);
+    }
+
+    if let Some(w) = app.get_webview_window(BORDER_LABEL) {
+        let _ = w.destroy();
+    }
+    if let Some(w) = app.get_webview_window(HUD_LABEL) {
+        let _ = w.destroy();
+    }
+    emit_recording_state(app, true);
+}
+
+pub fn open_preview_window(app: &AppHandle, result: RecordingResult) {
+    let label = format!("rec-preview-{}", result.id);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    {
+        let st = app.state::<SharedState>();
+        st.lock()
+            .unwrap()
+            .recording_previews
+            .insert(result.id.clone(), result.clone());
+    }
+
+    let url = format!("index.html#/record-preview?id={}", result.id);
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title("SnapAura 录屏预览")
+        .inner_size(540.0, 430.0)
+        .min_inner_size(420.0, 340.0)
+        .always_on_top(true)
+        .center();
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+
+    if let Ok(win) = builder.build() {
+        let _ = win.set_size(LogicalSize::new(540.0, 430.0));
+        let app_c = app.clone();
+        let id_c = result.id.clone();
+        win.on_window_event(move |ev| {
+            if let tauri::WindowEvent::Destroyed = ev {
+                app_c
+                    .state::<SharedState>()
+                    .lock()
+                    .unwrap()
+                    .recording_previews
+                    .remove(&id_c);
+            }
+        });
+    }
+}
+
+pub fn open_preview_from_history(app: &AppHandle, item: &HistoryItem) {
+    let is_gif = item.media_type.as_deref() == Some("gif");
+    let filename = std::path::Path::new(&item.file_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("rec.mp4");
+    let size = item.size_bytes.unwrap_or_else(|| {
+        fs::metadata(&item.file_path).map(|m| m.len()).unwrap_or(0)
+    });
+    open_preview_window(
+        app,
+        RecordingResult {
+            id: item.id.clone(),
+            file_path: item.file_path.clone(),
+            media_url: item
+                .media_url
+                .clone()
+                .unwrap_or_else(|| media_url_for_filename(filename)),
+            format: if is_gif { "gif".into() } else { "mp4".into() },
+            width: item.width,
+            height: item.height,
+            duration_sec: item.duration_sec.unwrap_or(0.0),
+            size_bytes: size,
+            created_at: item.created_at,
+            source_app: item.source_app.clone(),
+        },
+    );
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SnapAura",
+  "version": "1.0.0",
+  "identifier": "com.snapaura.desktop",
+  "build": {
+    "beforeDevCommand": "npm run build:helper && npx vite --port 5173 --strictPort",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build:icons && npm run build:helper && npm run build:renderer",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "icons/trayTemplate.png": "trayTemplate.png",
+      "icons/icon.png": "icon.png"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "../build/entitlements.mac.plist"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

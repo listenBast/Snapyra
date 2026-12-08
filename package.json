@@ -1,0 +1,56 @@
+{
+  "name": "snapaura",
+  "productName": "SnapAura",
+  "version": "1.0.0",
+  "description": "Ultra-light cross-platform screenshot, hardware screen recording, screen pinning, and offline OCR utility.",
+  "main": "dist-electron/main.cjs",
+  "author": "listenBast",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/listenBast/SnapAura.git"
+  },
+  "homepage": "https://github.com/listenBast/SnapAura",
+  "bugs": {
+    "url": "https://github.com/listenBast/SnapAura/issues"
+  },
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build:icons": "node scripts/generate-icons.mjs",
+    "build:helper": "node scripts/build-helper.mjs",
+    "build:main": "node scripts/build-electron.mjs",
+    "build:renderer": "vite build",
+    "build": "npm run build:icons && npm run build:helper && npm run build:main && npm run build:renderer",
+    "dev": "node scripts/dev.mjs",
+    "start": "npm run build:helper && npm run build:main && npm run build:renderer && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/verify-core.mjs",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:mac:local": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:win:dir": "npm run build && electron-builder --win --x64 --dir",
+    "dist:mac:dir": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --dir",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build && node scripts/pack-tauri-dmg.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}
